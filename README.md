@@ -59,5 +59,12 @@ the only thing between the internet and the agent.
   and would replace this.
 - The view is plain text: no colour, and only what fits in the window.
 - One window per server. State is lost when the server stops.
-- Tested against a stand-in script that reads lines, not yet against a
-  real Claude Code or Codex window.
+- A still screen is not always a waiting agent: a dialog (Claude Code's
+  "trust this folder?", a permission question) stands still too, and the
+  Enter that follows a message would answer it. `--ready PATTERN` holds
+  messages until the screen matches, for example
+  `--ready 'bypass permissions on|\? for shortcuts'` for Claude Code.
+- Tested against a stand-in script, and against a real Claude Code 2.1
+  window for delivery only: multi-line messages paste whole, submit, and
+  arrive in order with their `[from NAME]` prefix. That Claude was not
+  logged in, so no real turn ran and the quiet check is untested on one.

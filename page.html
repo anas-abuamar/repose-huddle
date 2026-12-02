@@ -111,7 +111,7 @@ function fill(ul, items, empty, cancel) {
 function render(s) {
   me = s;
   $('target').textContent = s.target;
-  $('state').textContent = { idle: 'quiet', working: 'working', gone: 'gone' }[s.state];
+  $('state').textContent = { idle: 'ready', working: 'busy', gone: 'gone' }[s.state];
   $('state').className = 'state ' + s.state;
   $('viewers').textContent = (s.viewers || []).join(', ');
   $('me').textContent = s.name;

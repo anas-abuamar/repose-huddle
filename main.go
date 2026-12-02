@@ -116,6 +116,7 @@ type room struct {
 	st     store
 	target string
 	quiet  time.Duration
+	ready  *regexp.Regexp // nil: a still screen is enough
 
 	mu         sync.Mutex
 	screen     string
@@ -203,7 +204,10 @@ func (r *room) tick() {
 		r.gone, r.screen, r.lastChange = false, out, now
 		r.version++
 	}
-	idle := now.Sub(r.lastChange) >= r.quiet
+	// A still screen is not always a waiting agent: a dialog stands still
+	// too, and Enter would answer it. --ready names what the agent's own
+	// prompt looks like.
+	idle := now.Sub(r.lastChange) >= r.quiet && (r.ready == nil || r.ready.MatchString(out))
 	if idle != r.idle {
 		r.idle = idle
 		r.version++
@@ -467,6 +471,7 @@ func cmdServe(st store, args []string) error {
 	target := fs.String("target", "", "tmux window to share, as SESSION:WINDOW (default: the first window)")
 	addr := fs.String("addr", "127.0.0.1:7400", "address to listen on")
 	quiet := fs.Duration("quiet", 3*time.Second, "how long the screen must stand still before the next message goes in")
+	ready := fs.String("ready", "", "regular expression the screen must match before a message goes in, for example the agent's prompt footer")
 	owner := fs.String("owner", os.Getenv("USER"), "your name in the huddle")
 	fs.Parse(args)
 
@@ -505,7 +510,15 @@ func cmdServe(st store, args []string) error {
 		me = &in
 	}
 
-	r := &room{st: st, target: *target, quiet: *quiet, viewers: map[string]int{}, lastChange: time.Now()}
+	var readyRE *regexp.Regexp
+	if *ready != "" {
+		re, err := regexp.Compile(*ready)
+		if err != nil {
+			return fmt.Errorf("--ready: %v", err)
+		}
+		readyRE = re
+	}
+	r := &room{st: st, target: *target, quiet: *quiet, ready: readyRE, viewers: map[string]int{}, lastChange: time.Now()}
 	go func() {
 		for {
 			r.tick()
