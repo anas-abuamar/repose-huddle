@@ -188,6 +188,61 @@
   .btn-ghost:active { background: var(--hk-active); }
   @media (pointer: coarse) { .btn, .btn-ghost { min-height: 44px; } }
 
+
+  /* Page tabs: an underline in the accent on a full-width hairline. */
+  .tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--hk-hairline); margin-bottom: 1.75rem; }
+  .tabs button { border: 0; background: none; cursor: pointer; padding: 0 0 10px; margin-bottom: -1px;
+                 font: 500 14px/1.4 var(--hk-font-sans); color: var(--hk-text-2); border-bottom: 1px solid transparent;
+                 transition: color var(--hk-dur-fast) var(--hk-ease); }
+  .tabs button:hover { color: var(--hk-text); }
+  .tabs button[aria-selected='true'] { color: var(--hk-accent); border-bottom-color: var(--hk-accent); }
+  .tabs button:focus-visible { outline-offset: -2px; }
+  @media (pointer: coarse) { .tabs button { min-height: 44px; } }
+
+  .bcols { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 3rem; align-items: start; }
+  @media (max-width: 900px) { .bcols { grid-template-columns: minmax(0, 1fr); } }
+  .bmain { display: flex; flex-direction: column; gap: 3.5rem; min-width: 0; }
+  .fields { display: flex; flex-direction: column; gap: 14px; max-width: 42rem; }
+  .input, select { display: block; width: 100%; height: 36px; padding: 0 12px; font: 400 14px/1 var(--hk-font-sans);
+           color: var(--hk-text); background: var(--hk-surface); border: 1px solid var(--hk-control-edge); border-radius: 8px;
+           transition: border-color var(--hk-dur-fast) var(--hk-ease), box-shadow var(--hk-dur-fast) var(--hk-ease); }
+  .input::placeholder { color: var(--hk-text-4); }
+  .input:focus, select:focus { outline: none; border-color: color-mix(in srgb, var(--hk-accent) 55%, transparent);
+                                box-shadow: 0 0 0 3px var(--hk-ring); }
+  .formrow { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+  .formrow > div { flex: 1 1 14rem; }
+  @media (pointer: coarse) { .input, select { height: 44px; } }
+
+  /* A task is a row; opening it shows the request and each agent's answer. */
+  .task > button { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: pointer; text-align: left;
+                   font: inherit; color: inherit; }
+  .task .title { font-size: 15px; font-weight: 500; color: var(--hk-text); }
+  .task .num { color: var(--hk-text-3); font-weight: 400; font-variant-numeric: tabular-nums; margin-right: 6px; }
+  .task .meta { margin-top: 2px; flex-wrap: wrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; }
+  .chip { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--hk-text-2); }
+  .chip .model { color: var(--hk-text-3); }
+  .dot.queued, .dot.gone-idle { background: transparent; box-shadow: inset 0 0 0 1.5px var(--hk-control-edge); }
+  .dot.needs { background: var(--hk-warn-dot); }
+  .dot.done { background: var(--hk-text); }
+  .detail { margin-top: 12px; }
+  .detail .body { font-size: 14px; line-height: 1.55; color: var(--hk-text-2); white-space: pre-wrap; margin: 0 0 14px; }
+  .answers { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 0 1.5rem; }
+  .answer { border-top: 1px solid var(--hk-hairline); padding: 10px 0 4px; min-width: 0; }
+  .answer .who { margin: 0; display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--hk-text-3); }
+  .answer .who b { font-weight: 500; color: var(--hk-text); }
+  .answer p { margin: 6px 0 0; font-size: 14px; line-height: 1.55; color: var(--hk-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .answer p.pending { color: var(--hk-text-3); }
+  .answer p.asks { color: var(--hk-warn); background: var(--hk-warn-wash); border-radius: 8px; padding: 8px 10px; }
+  .detail .foot { display: flex; margin-top: 8px; }
+  .rule code, .hint code { font: 400 12px/1.5 var(--hk-font-mono); background: var(--hk-surface-2); border-radius: 5px; padding: 1px 5px; }
+  .rule { font-size: 14px; color: var(--hk-text-2); }
+  .hint { font-size: 13px; color: var(--hk-text-3); margin: 10px 0 0; }
+  .agentrow { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  .agentrow .model { color: var(--hk-text-3); font-size: 13px; }
+  .agentrow .st { margin-left: auto; font-size: 13px; color: var(--hk-text-3); }
+  [hidden] { display: none !important; }
+
   .field-error { margin: 8px 0 0; font-size: 13px; color: var(--hk-err); }
   .field-error:empty { display: none; }
   .banner { border-radius: 8px; padding: 12px 14px; font-size: 14px; }
@@ -207,6 +262,59 @@
 <div class="frame" id="over"><div class="banner err" role="alert" id="overmsg"></div></div>
 
 <main class="frame" id="main">
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tab-board" aria-selected="true" aria-controls="view-board">Board</button>
+    <button role="tab" id="tab-agents" aria-selected="false" aria-controls="view-agents">Agents</button>
+  </div>
+
+  <div id="view-board" role="tabpanel" aria-labelledby="tab-board">
+    <div class="crumbs" id="bcrumbs">Shared machine</div>
+    <h1>Board</h1>
+    <div class="lede"><span>Ask once. A task goes to the agent its rule names, or to several side by side, and each reports back here.</span></div>
+    <div class="bcols">
+      <div class="bmain">
+        <section id="newtask">
+          <div class="section-head"><h2>New task</h2></div>
+          <div class="fields">
+            <div><label for="ttitle">Task</label>
+              <input class="input" id="ttitle" maxlength="200" placeholder="Compare argon2id and bcrypt for our login" autocomplete="off"></div>
+            <div><label for="tbody">Details, if any</label>
+              <textarea id="tbody" maxlength="4000" style="min-height:4.5rem"></textarea></div>
+            <div class="formrow">
+              <div><label for="twho">Who answers</label><select id="twho"></select></div>
+              <button class="btn" id="tadd">Add task</button>
+            </div>
+            <p class="field-error" id="terr" role="alert"></p>
+          </div>
+        </section>
+        <section id="sec-needs" hidden>
+          <div class="section-head"><h2>Needs a person</h2><span class="caption">an agent asked a question</span></div>
+          <ul id="t-needs"></ul>
+        </section>
+        <section>
+          <div class="section-head"><h2>In progress</h2><span class="caption" id="c-working"></span></div>
+          <ul id="t-working"></ul>
+        </section>
+        <section>
+          <div class="section-head"><h2>Done</h2><span class="caption" id="c-done"></span></div>
+          <ul id="t-done"></ul>
+        </section>
+      </div>
+      <aside>
+        <section>
+          <div class="section-head"><h2>Agents</h2><span class="caption" id="bhere"></span></div>
+          <ul id="bagents"></ul>
+        </section>
+        <section>
+          <div class="section-head"><h2>Routing</h2><span class="caption">first match wins</span></div>
+          <ul id="routes"></ul>
+          <p class="hint">The owner sets rules on the machine: <code>huddle route 'test|bug' dev</code></p>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <div id="view-agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
   <div class="crumbs" id="crumbs">Shared machine</div>
   <h1 id="target">&nbsp;</h1>
   <div class="lede">
@@ -251,6 +359,7 @@
       </section>
     </aside>
   </div>
+  </div>
 </main>
 
 <footer><div class="frame">huddle is a prototype for repose and is not part of it.</div></footer>
@@ -283,6 +392,12 @@ function item(m, canRemove, showTo) {
     b.onclick = () => post('/cancel', { id: m.id }).catch(e => $('err').textContent = e.message);
     meta.append(b);
   }
+  if (showTo && !m.taskId && last && last.role !== 'watch') {
+    const b = el('button', 'btn btn-ghost', 'Make task');
+    b.onclick = () => { show('board'); $('ttitle').value = m.text.split('\n')[0].slice(0, 200);
+      $('tbody').value = m.text.includes('\n') ? m.text.split('\n').slice(1).join('\n') : ''; $('ttitle').focus(); };
+    meta.append(b);
+  }
   li.append(meta, el('div', 'text', m.text));
   return li;
 }
@@ -297,6 +412,7 @@ let last = null, sel = null;
 
 function render(s) {
   last = s;
+  renderBoard(s);
   const agents = s.agents || [];
   const cur = agents.find(a => a.id === sel) || agents[0] || null;
   sel = cur ? cur.id : null;
@@ -349,6 +465,141 @@ function render(s) {
   fill($('recent'), (s.recent || []).slice().reverse(), 'Nothing has been sent yet.', null, true);
 }
 $('all').onchange = () => last && render(last);
+
+
+// ---- the board ----
+const openTasks = new Set();
+// A link ending in #task-12 opens that task.
+{ const m = /^#task-(\d+)$/.exec(location.hash); if (m) openTasks.add(Number(m[1])); }
+let boardKey = '', whoKey = '';
+const partWord = { queued: 'waiting its turn', working: 'working', done: 'reported', needs: 'asked a question', gone: 'window closed' };
+
+function statusOf(t) {
+  if (t.assignees.some(a => a.state === 'needs')) return 'needs';
+  if (t.assignees.every(a => a.state === 'done' || a.state === 'gone')) return 'done';
+  return 'working';
+}
+
+function taskRow(t, s) {
+  const li = el('li', 'task');
+  const b = el('button'); b.type = 'button';
+  b.setAttribute('aria-expanded', openTasks.has(t.id) ? 'true' : 'false');
+  const title = el('div', 'title'); title.append(el('span', 'num', '#' + t.id), document.createTextNode(t.title));
+  const meta = el('div', 'meta');
+  meta.append(el('span', '', t.by), el('span', '', new Date(t.created).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
+    el('span', '', '· ' + t.why));
+  const chips = el('div', 'chips');
+  for (const a of t.assignees) {
+    const c = el('span', 'chip');
+    const d = el('span', 'dot ' + a.state); d.setAttribute('aria-hidden', 'true');
+    c.append(d, el('span', '', a.name), el('span', 'model', a.model + ' · ' + partWord[a.state]));
+    chips.append(c);
+  }
+  b.append(title, meta, chips);
+  b.onclick = () => { openTasks.has(t.id) ? openTasks.delete(t.id) : openTasks.add(t.id); boardKey = ''; render(last); };
+  li.append(b);
+  if (openTasks.has(t.id)) {
+    const d = el('div', 'detail');
+    if (t.body) d.append(el('p', 'body', t.body));
+    const ans = el('div', 'answers');
+    for (const a of t.assignees) {
+      const box = el('div', 'answer');
+      const who = el('p', 'who'); who.append(el('b', '', a.name), el('span', '', a.model));
+      box.append(who);
+      if (a.report) box.append(el('p', a.report.needs ? 'asks' : '', a.report.text));
+      else box.append(el('p', 'pending', a.state === 'gone' ? 'Its window closed before it reported.' : a.state === 'queued' ? 'Waiting for its turn.' : 'Working…'));
+      ans.append(box);
+    }
+    d.append(ans);
+    if (s.role === 'owner' || (!t.byAgent && t.by === s.name)) {
+      const foot = el('div', 'foot');
+      const rm = el('button', 'btn btn-ghost', 'Remove task');
+      rm.onclick = () => post('/task/delete', { id: t.id }).catch(e => $('terr').textContent = e.message);
+      foot.append(rm); d.append(foot);
+    }
+    li.append(d);
+  }
+  return li;
+}
+
+function renderBoard(s) {
+  const agents = s.agents || [], tasks = s.tasks || [], routes = s.routes || [];
+  const slim = agents.map(a => [a.id, a.name, a.model, a.state, a.queue.length]);
+  const key = JSON.stringify([slim, tasks, routes, s.viewers, s.role]);
+  if (key === boardKey) return;
+  boardKey = key;
+
+  $('bcrumbs').textContent = 'Shared machine · ' + agents.length + (agents.length === 1 ? ' agent' : ' agents');
+  $('bhere').textContent = (s.viewers || []).length ? 'here: ' + s.viewers.join(', ') : '';
+  $('newtask').hidden = s.role === 'watch';
+
+  const wk = JSON.stringify(agents.map(a => [a.id, a.name, a.model]));
+  if (wk !== whoKey) {
+    whoKey = wk;
+    const sel = $('twho'), keep = sel.value;
+    const opt = (v, t) => { const o = el('option', '', t); o.value = v; return o; };
+    sel.replaceChildren(opt('auto', 'Route it by the rules'), opt('compare', 'Every agent, side by side'),
+      ...agents.map(a => opt('pick:' + a.id, a.name + ' (' + a.model + ')')));
+    if ([...sel.options].some(o => o.value === keep)) sel.value = keep;
+  }
+
+  const groups = { needs: [], working: [], done: [] };
+  for (const t of tasks) groups[statusOf(t)].push(t);
+  $('sec-needs').hidden = !groups.needs.length;
+  const put = (id, list, empty) => {
+    $(id).replaceChildren(...list.map(t => taskRow(t, s)));
+    if (!list.length) $(id).append(el('li', 'empty', empty));
+  };
+  put('t-needs', groups.needs, '');
+  put('t-working', groups.working, 'Nothing is in progress.');
+  put('t-done', groups.done, 'Nothing has been reported yet.');
+  $('c-working').textContent = groups.working.length ? String(groups.working.length) : '';
+  $('c-done').textContent = groups.done.length ? String(groups.done.length) : '';
+
+  $('bagents').replaceChildren(...agents.map(a => {
+    const li = el('li', 'agentrow');
+    const d = el('span', 'dot ' + a.state); d.setAttribute('aria-hidden', 'true');
+    li.append(d, el('span', '', a.name), el('span', 'model', a.model),
+      el('span', 'st', a.state === 'idle' ? (a.queue.length ? a.queue.length + ' waiting' : 'ready') : 'working'));
+    return li;
+  }));
+  if (!agents.length) $('bagents').append(el('li', 'empty', 'No agent window yet.'));
+
+  $('routes').replaceChildren(...routes.map(r => {
+    const li = el('li', 'rule');
+    li.append(el('code', '', r.pattern), document.createTextNode(' → ' + r.to.join(', ')));
+    return li;
+  }));
+  if (!routes.length) $('routes').append(el('li', 'empty', 'No rules: a task goes to the least busy agent.'));
+}
+
+function show(view) {
+  for (const v of ['board', 'agents']) {
+    $('view-' + v).hidden = v !== view;
+    $('tab-' + v).setAttribute('aria-selected', v === view ? 'true' : 'false');
+  }
+  try { localStorage.setItem('huddle-view', view); } catch (e) {}
+  if (view === 'agents') { const pre = $('screen'); pre.scrollTop = pre.scrollHeight; }
+}
+$('tab-board').onclick = () => show('board');
+$('tab-agents').onclick = () => show('agents');
+try { if (localStorage.getItem('huddle-view') === 'agents') show('agents'); } catch (e) {}
+
+async function addTask() {
+  const btn = $('tadd'), title = $('ttitle').value.trim();
+  if (btn.getAttribute('aria-disabled') === 'true') return;
+  if (!title) { $('terr').textContent = 'Say what the task is.'; $('ttitle').focus(); return; }
+  const who = $('twho').value;
+  const body = { title, body: $('tbody').value, mode: who.startsWith('pick:') ? 'pick' : who };
+  if (body.mode === 'pick') body.to = [who.slice(5)];
+  btn.setAttribute('aria-disabled', 'true'); btn.textContent = 'Adding…'; $('terr').textContent = '';
+  try { await post('/task', body); $('ttitle').value = ''; $('tbody').value = ''; }
+  catch (e) { $('terr').textContent = e.message; }
+  btn.removeAttribute('aria-disabled'); btn.textContent = 'Add task';
+}
+$('tadd').onclick = addTask;
+$('ttitle').addEventListener('keydown', e => { if (e.key === 'Enter') addTask(); });
+$('tbody').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) addTask(); });
 
 function live(on) {
   $('live').className = 'live' + (on ? '' : ' off');

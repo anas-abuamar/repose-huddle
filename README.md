@@ -1,7 +1,9 @@
 # huddle
 
-Several people and several coding agents work on one machine together:
-everyone sees every agent, anyone with the right invite can message any
+Several people and several coding agents, on different models, work on
+one machine together. A shared board takes a task once, routes it to the
+agent whose rule it matches or to several side by side, and collects each
+agent's report. Everyone also sees every agent's screen, can message any
 agent, and the agents can message each other.
 
 A prototype for [repose](https://repose.run), built to try out the shape
@@ -10,10 +12,13 @@ in its parked proposal "Two people, one agent"
 and to take it one step further, to many agents. It runs beside repose on
 a project's machine and changes nothing in it.
 
-![The huddle page: a rail of agents, the selected agent's screen, the message box, the queue and the shared activity list](docs/screenshot.png)
+![The board: a new-task form, a task waiting on a person, one in progress, and a finished task with three agents' answers side by side; agents and routing rules on the right](docs/screenshot.png)
 
-The second picture is a watch-only invite in the dark theme, from the
-earlier one-agent version:
+The Agents tab shows each agent's live screen and its message queue:
+
+![The Agents tab: a rail of agents, the selected agent's screen, the message box, the queue and the activity list](docs/screenshot-agents.png)
+
+A watch-only invite in the dark theme, from the earlier one-agent version:
 
 ![A watch-only person's page, dark theme](docs/screenshot-dark.png)
 
@@ -24,7 +29,41 @@ are the ones repose serves, each under the SIL Open Font License (the
 licence texts sit beside them). It does not use repose's logo or name
 itself repose.
 
-## What it does
+## The board
+
+- **Ask once.** A task has a title and optional details. Anyone who may
+  send can add one; so can an agent (`huddle task "…"`), and any message
+  in the activity list turns into a task with "Make task".
+- **Routing.** "Route it by the rules" sends the task to the first rule
+  whose pattern matches its text; with no match it goes to the least busy
+  agent. The task shows why it went where it did.
+- **Side by side.** "Every agent, side by side" gives the same task to
+  all of them and lays their answers next to each other, each under its
+  agent's name and model.
+- **Or pick one** agent by name.
+- **Reporting back.** The agent is told to finish with
+  `huddle report 12 "what I found"`. The answer lands on the task, not in
+  a terminal. `huddle report 12 --needs "staging or production?"` moves
+  the task to "Needs a person".
+- **Models.** Each agent carries a model label: guessed from its command
+  (`claude`, `codex`, `gemini`, `opencode`), or set by the owner with
+  `huddle label research "Opus 5.5"`.
+- Tasks are kept in `~/.huddle/tasks.json` and survive a restart;
+  `…/#task-12` links to one.
+
+```
+huddle route 'compare|research|why' research    # first match wins
+huddle route 'test|bug|implement' dev
+huddle route                                    # list; huddle route rm 2
+huddle label dev "Sonnet 5.5"
+huddle task --compare "Which password hash should we use?"
+huddle task --to dev "Fix the failing cookie test"
+```
+
+`demo/standin.py NAME` is a stand-in agent that pretends to work and
+reports a canned answer, for trying the board with no agent logged in.
+
+## Messages and screens
 
 - **Every agent, one page.** Each tmux window that runs an agent is a row
   in the rail, named after its window (`research`, `dev`), with a dot for
@@ -107,7 +146,11 @@ the only thing between the internet and the agents.
   where agents on one machine already trust each other.
 - The view is plain text: no colour, and only what fits in the window.
 - State is lost when the server stops.
-- Tested with stand-in scripts for two agents and three people, and
+- Routing is by pattern on the task's text, set by hand. It does not
+  judge which model is better at what, and it knows nothing of cost.
+- An agent reports only if it follows the instruction at the end of its
+  task. One that forgets leaves the task "working".
+- Tested with stand-in scripts for three agents and three people, and
   against a real Claude Code 2.1 window for delivery only: multi-line
   messages paste whole, submit, and arrive in order with their prefix.
   That Claude was not logged in, so no real turn has run through it and

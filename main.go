@@ -121,6 +121,7 @@ type message struct {
 	Text   string    `json:"text"`
 	At     time.Time `json:"at"`
 	Agent  bool      `json:"agent"` // sent by another agent, not a person
+	TaskID int       `json:"taskId,omitempty"`
 }
 
 // agent is one tmux window with a coding agent in it.
@@ -149,6 +150,13 @@ type room struct {
 	nextID  int
 	viewers map[string]int
 	version int
+
+	tasks    []*task
+	nextTask int
+	dirty    bool // tasks changed since they were last written
+	routes   []rule
+	labels   map[string]string
+	cfgKey   string
 }
 
 func tmux(args ...string) (string, error) {
@@ -199,6 +207,9 @@ func clean(s string) string {
 
 func deliver(m message) error {
 	text := fmt.Sprintf("[from %s] %s", m.From, m.Text)
+	if m.TaskID != 0 {
+		text = fmt.Sprintf("[task #%d from %s] %s", m.TaskID, m.From, m.Text)
+	}
 	if out, err := tmux("set-buffer", "-b", pasteBuffer, "--", text); err != nil {
 		return fmt.Errorf("set-buffer: %v: %s", err, out)
 	}
@@ -232,8 +243,24 @@ func (r *room) tick() {
 		}
 	}
 
+	var routes []rule
+	labels := map[string]string{}
+	r.st.readJSON("routes.json", &routes)
+	r.st.readJSON("labels.json", &labels)
+	key := fmt.Sprint(routes, labels)
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	defer func() {
+		if r.dirty {
+			r.st.writeJSON("tasks.json", r.tasks)
+			r.dirty = false
+		}
+	}()
+	if key != r.cfgKey {
+		r.routes, r.labels, r.cfgKey = routes, labels, key
+		r.version++
+	}
 
 	// Windows come and go: a closed one takes its waiting messages with it.
 	seen := map[string]bool{}
@@ -262,6 +289,7 @@ func (r *room) tick() {
 	}
 	for id := range r.agents {
 		if !seen[id] {
+			r.agentGone(id)
 			delete(r.agents, id)
 			r.version++
 		}
@@ -301,6 +329,9 @@ func (r *room) tick() {
 		} else {
 			log.Printf("delivered message %d from %s to %s", m.ID, m.From, m.ToName)
 			m.At = now
+			if m.TaskID != 0 {
+				r.setState(m.TaskID, m.To, stWorking)
+			}
 			r.recent = append(r.recent, m)
 			if len(r.recent) > keepRecent {
 				r.recent = r.recent[len(r.recent)-keepRecent:]
@@ -316,6 +347,7 @@ type agentView struct {
 	ID     string    `json:"id"`
 	Name   string    `json:"name"`
 	Cmd    string    `json:"cmd"`
+	Model  string    `json:"model"`
 	State  string    `json:"state"`
 	Screen string    `json:"screen"`
 	Queue  []message `json:"queue"`
@@ -324,6 +356,8 @@ type agentView struct {
 type snapshot struct {
 	Agents  []agentView `json:"agents"`
 	Recent  []message   `json:"recent"`
+	Tasks   []task      `json:"tasks"`
+	Routes  []rule      `json:"routes"`
 	Viewers []string    `json:"viewers"`
 	Name    string      `json:"name"`
 	Role    string      `json:"role"`
@@ -332,10 +366,11 @@ type snapshot struct {
 func (r *room) snap(in *invite) (snapshot, int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s := snapshot{Name: in.Name, Role: in.Role, Agents: []agentView{}, Recent: append([]message{}, r.recent...)}
+	s := snapshot{Name: in.Name, Role: in.Role, Agents: []agentView{}, Recent: append([]message{}, r.recent...),
+		Tasks: r.copyTasks(), Routes: append([]rule{}, r.routes...)}
 	for _, id := range r.order {
 		a := r.agents[id]
-		v := agentView{ID: a.ID, Name: a.Name, Cmd: a.Cmd, State: "working", Screen: a.screen, Queue: append([]message{}, a.queue...)}
+		v := agentView{ID: a.ID, Name: a.Name, Cmd: a.Cmd, Model: r.modelOf(a), State: "working", Screen: a.screen, Queue: append([]message{}, a.queue...)}
 		if a.idle {
 			v.State = "idle"
 		}
@@ -631,6 +666,7 @@ func cmdServe(st store, args []string) error {
 
 	r := &room{st: st, session: *session, shells: *shells, quiet: *quiet, ready: readyRE,
 		agents: map[string]*agent{}, viewers: map[string]int{}}
+	r.loadTasks()
 	ws := r.windows()
 	go func() {
 		for {
@@ -645,6 +681,9 @@ func cmdServe(st store, args []string) error {
 	mux.Handle("/fonts/", http.FileServerFS(fonts))
 	mux.HandleFunc("/say", r.handleSay)
 	mux.HandleFunc("/cancel", r.handleCancel)
+	mux.HandleFunc("/task", r.handleTask)
+	mux.HandleFunc("/report", r.handleReport)
+	mux.HandleFunc("/task/delete", r.handleTaskDelete)
 
 	if len(ws) == 0 {
 		fmt.Println("No agent window yet: start an agent in a tmux window and it appears.")
@@ -762,7 +801,7 @@ func main() {
 	log.SetFlags(log.Ltime)
 	st := store{dir: stateDir()}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: huddle serve | invite NAME | revoke NAME | list | link NAME | tell AGENT MESSAGE")
+		fmt.Fprintln(os.Stderr, "usage: huddle serve | invite NAME | revoke NAME | list | link NAME | tell AGENT MESSAGE | task TITLE | report TASK TEXT | route | label AGENT MODEL")
 		os.Exit(2)
 	}
 	var err error
@@ -773,6 +812,14 @@ func main() {
 		err = cmdInvite(st, args)
 	case "revoke":
 		err = cmdRevoke(st, args)
+	case "task":
+		err = cmdTask(st, args)
+	case "report":
+		err = cmdReport(st, args)
+	case "route":
+		err = cmdRoute(st, args)
+	case "label":
+		err = cmdLabel(st, args)
 	case "tell":
 		err = cmdTell(st, args)
 	case "list":
