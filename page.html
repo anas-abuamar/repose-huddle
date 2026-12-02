@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>huddle</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1d1c1a; --dim: #6b6862; --line: #dedbd3;
+    --term-bg: #16161a; --term-ink: #e6e3dc; --accent: #2f6f4f; --warn: #a2571a; --bad: #a12c2c;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #131315; --panel: #1c1c20; --ink: #ebe8e1; --dim: #9a968e; --line: #2e2e34;
+            --term-bg: #0c0c0e; --accent: #6fc497; --warn: #e0a060; --bad: #e88080; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center;
+           padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; margin: 0; font-weight: 650; }
+  .dim { color: var(--dim); }
+  .state { font-weight: 600; }
+  .state.idle { color: var(--accent); } .state.working { color: var(--warn); } .state.gone { color: var(--bad); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; padding: 16px; }
+  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
+  pre#screen { margin: 0; background: var(--term-bg); color: var(--term-ink); border-radius: 8px;
+               padding: 14px; overflow: auto; min-height: 320px; max-height: calc(100vh - 110px);
+               font: 13px/1.35 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre; }
+  aside { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 0 0 8px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { padding: 7px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  li:first-child { border-top: 0; }
+  .from { font-weight: 600; }
+  .text { white-space: pre-wrap; }
+  textarea { width: 100%; min-height: 84px; resize: vertical; font: inherit; padding: 8px;
+             color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+  button { font: inherit; cursor: pointer; border-radius: 6px; border: 1px solid var(--line);
+           background: var(--bg); color: var(--ink); padding: 5px 10px; }
+  button.send { background: var(--accent); color: var(--panel); border-color: transparent; font-weight: 600; }
+  button.x { float: right; padding: 0 7px; font-size: 13px; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px; }
+  #err { color: var(--bad); min-height: 1.4em; margin: 6px 0 0; }
+  #over { display: none; padding: 40px 16px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>huddle</h1>
+  <span>window <b id="target"></b></span>
+  <span>agent is <span id="state" class="state"></span></span>
+  <span class="dim">here now: <span id="viewers"></span></span>
+  <span class="dim" style="margin-left:auto">you are <b id="me"></b> (<span id="role"></span>)</span>
+</header>
+<div id="over"></div>
+<main id="main">
+  <pre id="screen" aria-label="The agent's screen" tabindex="0"></pre>
+  <aside>
+    <section id="compose">
+      <h2>Send the agent a message</h2>
+      <textarea id="text" maxlength="4000" placeholder="It goes in when the agent is quiet, after the messages ahead of it."></textarea>
+      <div class="row"><span class="dim" id="hint">Ctrl+Enter sends</span><button class="send" id="send">Send</button></div>
+      <p id="err" role="alert"></p>
+    </section>
+    <section>
+      <h2>Waiting, in order</h2>
+      <ul id="queue"></ul>
+    </section>
+    <section>
+      <h2>Delivered</h2>
+      <ul id="recent"></ul>
+    </section>
+  </aside>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let me = null;
+
+async function post(path, body) {
+  const r = await fetch(path, { method: 'POST', body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', 'X-Huddle': '1' } });
+  if (!r.ok) throw new Error((await r.text()).trim() || 'That did not go through.');
+}
+
+function item(m, canCancel) {
+  const li = document.createElement('li');
+  if (canCancel) {
+    const b = document.createElement('button');
+    b.className = 'x'; b.textContent = '×'; b.title = 'Remove this message';
+    b.setAttribute('aria-label', 'Remove message from ' + m.from);
+    b.onclick = () => post('/cancel', { id: m.id }).catch(e => $('err').textContent = e.message);
+    li.append(b);
+  }
+  const f = document.createElement('span'); f.className = 'from'; f.textContent = m.from + '  ';
+  const t = document.createElement('span'); t.className = 'dim';
+  t.textContent = new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const x = document.createElement('div'); x.className = 'text'; x.textContent = m.text;
+  li.append(f, t, x);
+  return li;
+}
+
+function fill(ul, items, empty, cancel) {
+  ul.replaceChildren(...items.map(m => item(m, cancel && cancel(m))));
+  if (!items.length) {
+    const li = document.createElement('li'); li.className = 'dim'; li.textContent = empty; ul.append(li);
+  }
+}
+
+function render(s) {
+  me = s;
+  $('target').textContent = s.target;
+  $('state').textContent = { idle: 'quiet', working: 'working', gone: 'gone' }[s.state];
+  $('state').className = 'state ' + s.state;
+  $('viewers').textContent = (s.viewers || []).join(', ');
+  $('me').textContent = s.name;
+  $('role').textContent = { owner: 'owner', prompt: 'can send', watch: 'watching only' }[s.role];
+  $('compose').style.display = s.role === 'watch' ? 'none' : '';
+  const pre = $('screen');
+  const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
+  pre.textContent = s.screen;
+  if (atEnd) pre.scrollTop = pre.scrollHeight;
+  fill($('queue'), s.queue || [], 'Nothing is waiting.', m => s.role === 'owner' || m.from === s.name);
+  fill($('recent'), (s.recent || []).slice().reverse(), 'Nothing has been sent yet.');
+}
+
+function over(msg) {
+  $('main').style.display = 'none';
+  $('over').style.display = 'block';
+  $('over').textContent = msg;
+}
+
+const es = new EventSource('/events');
+es.onmessage = e => render(JSON.parse(e.data));
+es.addEventListener('revoked', () => { es.close(); over('Your invite to this huddle was revoked.'); });
+
+async function send() {
+  const text = $('text').value.trim();
+  if (!text) return;
+  $('send').disabled = true; $('err').textContent = '';
+  try { await post('/say', { text }); $('text').value = ''; }
+  catch (e) { $('err').textContent = e.message; }
+  $('send').disabled = false;
+}
+$('send').onclick = send;
+$('text').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(); });
+</script>
+</body>
+</html>
