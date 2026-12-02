@@ -9,6 +9,17 @@ It runs beside repose on a project's machine and changes nothing in it.
 
 ![The huddle page: the agent's screen on the left, the message box, queue and delivered list on the right](docs/screenshot.png)
 
+The second picture is a watch-only invite in the dark theme:
+
+![The same page for a watch-only person, dark theme](docs/screenshot-dark.png)
+
+The page follows repose's design language (`docs/DESIGN-LANGUAGE.md`): its
+colour tokens, serif headings, hairline rows, inverted-ink primary button
+and near-black pane, in light and dark. The three typefaces in `fonts/`
+are the ones repose serves, each under the SIL Open Font License (the
+licence texts sit beside them). It does not use repose's logo or name
+itself repose.
+
 ## What it does
 
 - **Shared view.** Everyone with an invite sees the agent's tmux window

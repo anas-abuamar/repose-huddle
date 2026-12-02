@@ -3,80 +3,233 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>huddle</title>
 <style>
+  /* The look follows repose's design language (docs/DESIGN-LANGUAGE.md in
+     Heracraft/repose): zinc neutrals, one blue for links, eyebrows and
+     focus, serif headings at 400, sections on the page colour with
+     hairline rows, an inverted-ink primary button, and a near-black pane
+     in both themes. The token names and values are the kit's. */
+  @font-face { font-family: 'Inter'; font-weight: 100 900; font-display: swap;
+    src: url('/fonts/inter-latin-opsz-normal.woff2') format('woff2-variations'); }
+  @font-face { font-family: 'Geist Mono'; font-weight: 400; font-display: swap;
+    src: url('/fonts/geist-mono-latin-400-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Noto Serif'; font-weight: 400; font-display: swap;
+    src: url('/fonts/noto-serif-latin-400-normal.woff2') format('woff2'); }
+  @font-face { font-family: 'Noto Serif'; font-weight: 600; font-display: swap;
+    src: url('/fonts/noto-serif-latin-600-normal.woff2') format('woff2'); }
+
   :root {
-    --bg: #f6f5f1; --panel: #ffffff; --ink: #1d1c1a; --dim: #6b6862; --line: #dedbd3;
-    --term-bg: #16161a; --term-ink: #e6e3dc; --accent: #2f6f4f; --warn: #a2571a; --bad: #a12c2c;
+    --hk-bg: #fafafa; --hk-bg-88: rgb(250 250 250 / 0.88);
+    --hk-surface: #ffffff; --hk-surface-2: #f4f4f5;
+    --hk-hover: rgb(24 24 27 / 0.04); --hk-active: rgb(24 24 27 / 0.08);
+    --hk-hairline: #ececee; --hk-border: #e4e4e7; --hk-control-edge: #8b8b94;
+    --hk-text: #18181b; --hk-text-2: #52525b; --hk-text-3: #636369; --hk-text-4: #a1a1aa;
+    --hk-accent: #1d4ed8; --hk-ring: rgb(29 78 216 / 0.28);
+    --hk-invert-bg: #18181b; --hk-invert-bg-hover: #3f3f46; --hk-invert-text: #fafafa;
+    --hk-disabled-bg: #e4e4e7; --hk-disabled-text: #71717a;
+    --hk-warn: #92400e; --hk-warn-wash: #fef3c7; --hk-warn-dot: #f59e0b;
+    --hk-err: #b91c1c; --hk-err-wash: #fee2e2; --hk-err-dot: #ef4444;
+    --hk-busy: #27272a; --hk-busy-halo: rgb(161 161 170 / 0.35);
+    --hk-code-bg: #0c0c0e; --hk-code-bar: #121214; --hk-code-border: #232327;
+    --hk-code-border-outer: transparent; --hk-code-text: #e4e4e7; --hk-code-muted: #8b8b94;
+    --hk-code-focus: rgb(147 197 253 / 0.5); --hk-code-scrollbar: #2a2a2f; --hk-live-dot: #34d399;
+    --hk-font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+    --hk-font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    --hk-font-display: 'Noto Serif', Georgia, 'Times New Roman', serif;
+    --hk-ease: cubic-bezier(0.2, 0, 0, 1); --hk-dur-fast: 150ms;
+    --frame-w: 75rem; --frame-x: clamp(1.25rem, 3vw, 2.5rem);
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #131315; --panel: #1c1c20; --ink: #ebe8e1; --dim: #9a968e; --line: #2e2e34;
-            --term-bg: #0c0c0e; --accent: #6fc497; --warn: #e0a060; --bad: #e88080; }
+    :root:not([data-theme='light']) {
+      --hk-bg: #09090b; --hk-bg-88: rgb(9 9 11 / 0.88);
+      --hk-surface: #111113; --hk-surface-2: #18181b;
+      --hk-hover: rgb(250 250 250 / 0.04); --hk-active: rgb(250 250 250 / 0.08);
+      --hk-hairline: #1c1c1f; --hk-border: #27272a; --hk-control-edge: #71717a;
+      --hk-text: #f4f4f5; --hk-text-2: #a1a1aa; --hk-text-3: #8b8b94; --hk-text-4: #5f5f68;
+      --hk-accent: #60a5fa; --hk-ring: rgb(96 165 250 / 0.35);
+      --hk-invert-bg: #f4f4f5; --hk-invert-bg-hover: #d4d4d8; --hk-invert-text: #09090b;
+      --hk-disabled-bg: #27272a; --hk-disabled-text: #a1a1aa;
+      --hk-warn: #fbbf24; --hk-warn-wash: rgb(245 158 11 / 0.14);
+      --hk-err: #f87171; --hk-err-wash: rgb(239 68 68 / 0.14);
+      --hk-busy: #e4e4e7; --hk-busy-halo: rgb(113 113 122 / 0.45);
+      --hk-code-border-outer: #232327;
+    }
   }
+  :root[data-theme='dark'] {
+    --hk-bg: #09090b; --hk-bg-88: rgb(9 9 11 / 0.88);
+    --hk-surface: #111113; --hk-surface-2: #18181b;
+    --hk-hover: rgb(250 250 250 / 0.04); --hk-active: rgb(250 250 250 / 0.08);
+    --hk-hairline: #1c1c1f; --hk-border: #27272a; --hk-control-edge: #71717a;
+    --hk-text: #f4f4f5; --hk-text-2: #a1a1aa; --hk-text-3: #8b8b94; --hk-text-4: #5f5f68;
+    --hk-accent: #60a5fa; --hk-ring: rgb(96 165 250 / 0.35);
+    --hk-invert-bg: #f4f4f5; --hk-invert-bg-hover: #d4d4d8; --hk-invert-text: #09090b;
+    --hk-disabled-bg: #27272a; --hk-disabled-text: #a1a1aa;
+    --hk-warn: #fbbf24; --hk-warn-wash: rgb(245 158 11 / 0.14);
+    --hk-err: #f87171; --hk-err-wash: rgb(239 68 68 / 0.14);
+    --hk-busy: #e4e4e7; --hk-busy-halo: rgb(113 113 122 / 0.45);
+    --hk-code-border-outer: #232327;
+  }
+
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink);
-         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  header { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center;
-           padding: 12px 16px; border-bottom: 1px solid var(--line); }
-  header h1 { font-size: 16px; margin: 0; font-weight: 650; }
-  .dim { color: var(--dim); }
-  .state { font-weight: 600; }
-  .state.idle { color: var(--accent); } .state.working { color: var(--warn); } .state.gone { color: var(--bad); }
-  main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; padding: 16px; }
-  @media (max-width: 900px) { main { grid-template-columns: minmax(0, 1fr); } }
-  pre#screen { margin: 0; background: var(--term-bg); color: var(--term-ink); border-radius: 8px;
-               padding: 14px; overflow: auto; min-height: 320px; max-height: calc(100vh - 110px);
-               font: 13px/1.35 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre; }
-  aside { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
-  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 0 0 8px; }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li { padding: 7px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-  li:first-child { border-top: 0; }
-  .from { font-weight: 600; }
-  .text { white-space: pre-wrap; }
-  textarea { width: 100%; min-height: 84px; resize: vertical; font: inherit; padding: 8px;
-             color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
-  button { font: inherit; cursor: pointer; border-radius: 6px; border: 1px solid var(--line);
-           background: var(--bg); color: var(--ink); padding: 5px 10px; }
-  button.send { background: var(--accent); color: var(--panel); border-color: transparent; font-weight: 600; }
-  button.x { float: right; padding: 0 7px; font-size: 13px; }
-  .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px; }
-  #err { color: var(--bad); min-height: 1.4em; margin: 6px 0 0; }
-  #over { display: none; padding: 40px 16px; text-align: center; }
+  html { font-variant-ligatures: no-contextual; }
+  body { margin: 0; background: var(--hk-bg); color: var(--hk-text);
+         font: 400 15px/1.6 var(--hk-font-sans); -webkit-font-smoothing: antialiased; }
+  ::selection { background: var(--hk-ring); }
+  :focus-visible { outline: 2px solid var(--hk-accent); outline-offset: 2px; border-radius: 4px; }
+  h1, h2 { font-family: var(--hk-font-display); font-weight: 400; margin: 0; }
+  .frame { margin-inline: auto; width: 100%; max-width: var(--frame-w); padding-inline: var(--frame-x); }
+
+  /* Header: one 56px row on a hairline, sticky, the page colour at 88%. */
+  header { position: sticky; top: 0; z-index: 10; background: var(--hk-bg-88);
+           backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+           border-bottom: 1px solid var(--hk-hairline); }
+  header .frame { height: 56px; display: flex; align-items: center; gap: 12px; }
+  .wordmark { font: 600 19px/1 var(--hk-font-display); letter-spacing: -0.01em; }
+  .who { margin-left: auto; display: flex; align-items: center; gap: 8px;
+         font-size: 14px; color: var(--hk-text-2); min-width: 0; }
+  .who b { font-weight: 500; color: var(--hk-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 4px;
+           font-size: 11px; font-weight: 500; white-space: nowrap;
+           color: var(--hk-text-2); box-shadow: inset 0 0 0 1px var(--hk-border); }
+  .badge.warn { color: var(--hk-warn); background: var(--hk-warn-wash); box-shadow: none; }
+
+  /* Page head: crumbs, title, a status line with its dot. */
+  main { padding-top: 1.75rem; padding-bottom: 6rem; }
+  @media (min-width: 640px) { main { padding-top: 2.25rem; } }
+  .crumbs { font-size: 13px; color: var(--hk-text-3); }
+  h1 { font-size: 24px; line-height: 32px; letter-spacing: -0.01em; margin-top: 2px; overflow-wrap: anywhere; }
+  @media (min-width: 640px) { h1 { font-size: 30px; line-height: 36px; } }
+  .lede { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 8px 0 1.75rem;
+          font-size: 14px; color: var(--hk-text-2); }
+  .status { display: inline-flex; align-items: center; gap: 8px; }
+  .dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: var(--hk-text); }
+  .dot.working { background: var(--hk-busy); box-shadow: 0 0 0 3px var(--hk-busy-halo);
+                 animation: pulse 1.6s ease-in-out infinite; }
+  .dot.gone { background: var(--hk-err-dot); }
+  @keyframes pulse { 50% { opacity: 0.45; } }
+  @media (prefers-reduced-motion: reduce) { .dot.working { animation: none; } }
+  .lede .here { color: var(--hk-text-3); }
+
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 21rem; gap: 2.5rem; align-items: start; }
+  @media (max-width: 960px) { .cols { grid-template-columns: minmax(0, 1fr); gap: 3.5rem; } }
+
+  /* The pane: near-black in both themes, 12px corners, a ring on a dark page. */
+  .pane { background: var(--hk-code-bg); border-radius: 12px; overflow: hidden;
+          box-shadow: 0 0 0 1px var(--hk-code-border-outer); }
+  .pane-bar { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px;
+              background: var(--hk-code-bar); border-bottom: 1px solid var(--hk-code-border);
+              font: 400 12px/1 var(--hk-font-mono); color: var(--hk-code-muted); }
+  .pane-bar .live { width: 7px; height: 7px; border-radius: 999px; background: var(--hk-live-dot); }
+  .pane-bar .live.off { background: var(--hk-code-muted); }
+  .pane-bar .right { margin-left: auto; }
+  pre#screen { margin: 0; padding: 14px 16px; color: var(--hk-code-text); overflow: auto;
+               min-height: 20rem; max-height: calc(100vh - 15rem);
+               font: 400 13px/20px var(--hk-font-mono); white-space: pre;
+               scrollbar-color: var(--hk-code-scrollbar) transparent; }
+  pre#screen:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--hk-code-focus); }
+
+  /* Sections on the page colour: a serif head, hairline rows, no cards. */
+  aside { display: flex; flex-direction: column; gap: 3.5rem; min-width: 0; }
+  .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+                  margin-bottom: 0.875rem; }
+  h2 { font-size: 20px; line-height: 28px; letter-spacing: -0.01em; }
+  .caption { font-size: 13px; color: var(--hk-text-3); white-space: nowrap; }
+  ul { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--hk-hairline); }
+  li { padding: 0.75rem 0; border-bottom: 1px solid var(--hk-hairline); overflow-wrap: anywhere; }
+  li .meta { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--hk-text-3); }
+  li .from { font-weight: 500; color: var(--hk-text); font-size: 14px; }
+  li .text { font-size: 14px; line-height: 1.55; color: var(--hk-text-2); white-space: pre-wrap; margin-top: 2px; }
+  li.empty { font-size: 14px; color: var(--hk-text-3); }
+
+  label { display: block; font-size: 13px; font-weight: 500; color: var(--hk-text-2); margin-bottom: 6px; }
+  textarea { display: block; width: 100%; min-height: 6.5rem; resize: vertical; padding: 8px 12px;
+             font: 400 14px/1.5 var(--hk-font-sans); color: var(--hk-text); background: var(--hk-surface);
+             border: 1px solid var(--hk-control-edge); border-radius: 8px;
+             transition: border-color var(--hk-dur-fast) var(--hk-ease), box-shadow var(--hk-dur-fast) var(--hk-ease); }
+  textarea::placeholder { color: var(--hk-text-4); }
+  textarea:focus { outline: none; border-color: color-mix(in srgb, var(--hk-accent) 55%, transparent);
+                   box-shadow: 0 0 0 3px var(--hk-ring); }
+  .actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+  kbd { font: 400 12px/1 var(--hk-font-mono); background: var(--hk-surface-2); border-radius: 4px; padding: 2px 5px; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; height: 36px; padding: 0 14px;
+         border: 0; border-radius: 8px; cursor: pointer; font: 500 14px/1 var(--hk-font-sans);
+         background: var(--hk-invert-bg); color: var(--hk-invert-text);
+         transition: background-color var(--hk-dur-fast) var(--hk-ease), color var(--hk-dur-fast) var(--hk-ease); }
+  .btn:hover { background: var(--hk-invert-bg-hover); }
+  .btn[aria-disabled='true'] { background: var(--hk-disabled-bg); color: var(--hk-disabled-text); cursor: default; }
+  .btn-ghost { height: 30px; padding: 0 10px; margin: -4px -10px -4px auto; border-radius: 7px; font-size: 13px;
+               background: transparent; color: var(--hk-text-2); }
+  .btn-ghost:hover { background: var(--hk-hover); }
+  .btn-ghost:active { background: var(--hk-active); }
+  @media (pointer: coarse) { .btn, .btn-ghost { min-height: 44px; } }
+
+  .field-error { margin: 8px 0 0; font-size: 13px; color: var(--hk-err); }
+  .field-error:empty { display: none; }
+  .banner { border-radius: 8px; padding: 12px 14px; font-size: 14px; }
+  .banner.err { background: var(--hk-err-wash); color: var(--hk-err); }
+  #over { display: none; padding-top: 2.25rem; }
+  footer { border-top: 1px solid var(--hk-hairline); padding-block: 1.5rem; font-size: 13px; color: var(--hk-text-3); }
 </style>
 </head>
 <body>
 <header>
-  <h1>huddle</h1>
-  <span>window <b id="target"></b></span>
-  <span>agent is <span id="state" class="state"></span></span>
-  <span class="dim">here now: <span id="viewers"></span></span>
-  <span class="dim" style="margin-left:auto">you are <b id="me"></b> (<span id="role"></span>)</span>
+  <div class="frame">
+    <span class="wordmark">huddle</span>
+    <span class="who"><b id="me"></b><span class="badge" id="role"></span></span>
+  </div>
 </header>
-<div id="over"></div>
-<main id="main">
-  <pre id="screen" aria-label="The agent's screen" tabindex="0"></pre>
-  <aside>
-    <section id="compose">
-      <h2>Send the agent a message</h2>
-      <textarea id="text" maxlength="4000" placeholder="It goes in when the agent is quiet, after the messages ahead of it."></textarea>
-      <div class="row"><span class="dim" id="hint">Ctrl+Enter sends</span><button class="send" id="send">Send</button></div>
-      <p id="err" role="alert"></p>
-    </section>
-    <section>
-      <h2>Waiting, in order</h2>
-      <ul id="queue"></ul>
-    </section>
-    <section>
-      <h2>Delivered</h2>
-      <ul id="recent"></ul>
-    </section>
-  </aside>
+
+<div class="frame" id="over"><div class="banner err" role="alert" id="overmsg"></div></div>
+
+<main class="frame" id="main">
+  <div class="crumbs">Shared window</div>
+  <h1 id="target">&nbsp;</h1>
+  <div class="lede">
+    <span class="status"><span class="dot" id="dot" aria-hidden="true"></span><span id="state"></span></span>
+    <span class="here" id="viewers"></span>
+  </div>
+
+  <div class="cols">
+    <div class="pane">
+      <div class="pane-bar">
+        <span class="live" id="live" aria-hidden="true"></span><span id="livetext">live</span>
+        <span class="right">read-only</span>
+      </div>
+      <pre id="screen" aria-label="The agent's screen" tabindex="0"></pre>
+    </div>
+
+    <aside>
+      <section id="compose">
+        <div class="section-head"><h2>Send a message</h2></div>
+        <label for="text">To the agent, from <span id="from"></span></label>
+        <textarea id="text" maxlength="4000" placeholder="It goes in when the agent is ready, after the messages ahead of it."></textarea>
+        <div class="actions">
+          <span class="caption"><kbd>Ctrl</kbd> <kbd>Enter</kbd> sends</span>
+          <button class="btn" id="send">Send</button>
+        </div>
+        <p class="field-error" id="err" role="alert"></p>
+      </section>
+
+      <section>
+        <div class="section-head"><h2>Waiting</h2><span class="caption" id="qcount"></span></div>
+        <ul id="queue"></ul>
+      </section>
+
+      <section>
+        <div class="section-head"><h2>Delivered</h2><span class="caption">kept until the huddle stops</span></div>
+        <ul id="recent"></ul>
+      </section>
+    </aside>
+  </div>
 </main>
+
+<footer><div class="frame">huddle is a prototype for repose and is not part of it.</div></footer>
+
 <script>
 const $ = id => document.getElementById(id);
-let me = null;
 
 async function post(path, body) {
   const r = await fetch(path, { method: 'POST', body: JSON.stringify(body),
@@ -84,64 +237,81 @@ async function post(path, body) {
   if (!r.ok) throw new Error((await r.text()).trim() || 'That did not go through.');
 }
 
-function item(m, canCancel) {
-  const li = document.createElement('li');
-  if (canCancel) {
-    const b = document.createElement('button');
-    b.className = 'x'; b.textContent = '×'; b.title = 'Remove this message';
-    b.setAttribute('aria-label', 'Remove message from ' + m.from);
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function item(m, canRemove) {
+  const li = el('li');
+  const meta = el('div', 'meta');
+  meta.append(el('span', 'from', m.from),
+    el('span', '', new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })));
+  if (canRemove) {
+    const b = el('button', 'btn btn-ghost', 'Remove');
+    b.setAttribute('aria-label', 'Remove the message from ' + m.from);
     b.onclick = () => post('/cancel', { id: m.id }).catch(e => $('err').textContent = e.message);
-    li.append(b);
+    meta.append(b);
   }
-  const f = document.createElement('span'); f.className = 'from'; f.textContent = m.from + '  ';
-  const t = document.createElement('span'); t.className = 'dim';
-  t.textContent = new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const x = document.createElement('div'); x.className = 'text'; x.textContent = m.text;
-  li.append(f, t, x);
+  li.append(meta, el('div', 'text', m.text));
   return li;
 }
 
-function fill(ul, items, empty, cancel) {
-  ul.replaceChildren(...items.map(m => item(m, cancel && cancel(m))));
-  if (!items.length) {
-    const li = document.createElement('li'); li.className = 'dim'; li.textContent = empty; ul.append(li);
-  }
+function fill(ul, items, empty, canRemove) {
+  ul.replaceChildren(...items.map(m => item(m, canRemove && canRemove(m))));
+  if (!items.length) ul.append(el('li', 'empty', empty));
 }
 
 function render(s) {
-  me = s;
+  document.title = s.target + ' · huddle';
   $('target').textContent = s.target;
-  $('state').textContent = { idle: 'ready', working: 'busy', gone: 'gone' }[s.state];
-  $('state').className = 'state ' + s.state;
-  $('viewers').textContent = (s.viewers || []).join(', ');
+  $('state').textContent = { idle: 'ready for a message', working: 'working', gone: 'window not found' }[s.state];
+  $('dot').className = 'dot ' + s.state;
+  const v = s.viewers || [];
+  $('viewers').textContent = v.length ? 'Here now: ' + v.join(', ') : '';
   $('me').textContent = s.name;
+  $('from').textContent = s.name;
   $('role').textContent = { owner: 'owner', prompt: 'can send', watch: 'watching only' }[s.role];
+  $('role').className = 'badge' + (s.role === 'watch' ? ' warn' : '');
   $('compose').style.display = s.role === 'watch' ? 'none' : '';
   const pre = $('screen');
   const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 30;
   pre.textContent = s.screen;
   if (atEnd) pre.scrollTop = pre.scrollHeight;
-  fill($('queue'), s.queue || [], 'Nothing is waiting.', m => s.role === 'owner' || m.from === s.name);
+  const q = s.queue || [];
+  $('qcount').textContent = q.length ? 'next goes in first' : '';
+  fill($('queue'), q, 'Nothing is waiting.', m => s.role === 'owner' || m.from === s.name);
   fill($('recent'), (s.recent || []).slice().reverse(), 'Nothing has been sent yet.');
 }
 
-function over(msg) {
-  $('main').style.display = 'none';
-  $('over').style.display = 'block';
-  $('over').textContent = msg;
+function live(on) {
+  $('live').className = 'live' + (on ? '' : ' off');
+  $('livetext').textContent = on ? 'live' : 'reconnecting';
 }
 
 const es = new EventSource('/events');
-es.onmessage = e => render(JSON.parse(e.data));
-es.addEventListener('revoked', () => { es.close(); over('Your invite to this huddle was revoked.'); });
+es.onopen = () => live(true);
+es.onerror = () => live(false);
+es.onmessage = e => { live(true); render(JSON.parse(e.data)); };
+es.addEventListener('revoked', () => {
+  es.close();
+  $('main').style.display = 'none';
+  $('over').style.display = 'block';
+  $('overmsg').textContent = 'Your invite to this huddle was revoked. Ask the owner for a new link.';
+});
 
 async function send() {
+  const btn = $('send');
   const text = $('text').value.trim();
-  if (!text) return;
-  $('send').disabled = true; $('err').textContent = '';
+  if (!text || btn.getAttribute('aria-disabled') === 'true') return;
+  // Waiting keeps focus and says so in the label, never `disabled`.
+  btn.setAttribute('aria-disabled', 'true'); btn.textContent = 'Sending…';
+  $('err').textContent = '';
   try { await post('/say', { text }); $('text').value = ''; }
   catch (e) { $('err').textContent = e.message; }
-  $('send').disabled = false;
+  btn.removeAttribute('aria-disabled'); btn.textContent = 'Send';
 }
 $('send').onclick = send;
 $('text').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) send(); });

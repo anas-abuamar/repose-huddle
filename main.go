@@ -9,7 +9,7 @@ package main
 import (
 	"crypto/rand"
 	"crypto/subtle"
-	_ "embed"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -29,6 +29,12 @@ import (
 
 //go:embed page.html
 var page []byte
+
+// The three faces repose's pages use, with their OFL licences, served from
+// here so the page asks no third party for a font.
+//
+//go:embed fonts
+var fonts embed.FS
 
 const (
 	roleOwner  = "owner"
@@ -529,6 +535,7 @@ func cmdServe(st store, args []string) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", r.handleIndex)
 	mux.HandleFunc("/events", r.handleEvents)
+	mux.Handle("/fonts/", http.FileServerFS(fonts))
 	mux.HandleFunc("/say", r.handleSay)
 	mux.HandleFunc("/cancel", r.handleCancel)
 
