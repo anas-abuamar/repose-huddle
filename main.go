@@ -1,6 +1,7 @@
-// huddle: several people watch one agent's tmux window and take turns
-// prompting it. Prompts are queued, delivered one at a time when the agent
-// is quiet, and each is prefixed with its sender's name.
+// huddle: several people watch every agent window on one machine and take
+// turns prompting them, and the agents can message each other. Messages
+// are queued per agent, delivered one at a time when that agent is quiet,
+// and each is prefixed with its sender's name.
 //
 // A prototype of the shape in repose's parked proposal "Two people, one
 // agent". It runs beside repose on the machine and changes nothing in it.
@@ -15,6 +16,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -43,9 +45,9 @@ const (
 
 	maxText     = 4000
 	maxPerUser  = 10
-	keepRecent  = 20
+	keepRecent  = 40
 	cookieName  = "huddle"
-	pollEvery   = 300 * time.Millisecond
+	pollEvery   = 400 * time.Millisecond
 	pasteBuffer = "huddle"
 )
 
@@ -109,36 +111,77 @@ func newToken() string {
 	return hex.EncodeToString(b)
 }
 
-// ---- the shared room ----
+// ---- the shared room: every agent window on the machine ----
 
 type message struct {
-	ID   int       `json:"id"`
-	From string    `json:"from"`
-	Text string    `json:"text"`
-	At   time.Time `json:"at"`
+	ID     int       `json:"id"`
+	From   string    `json:"from"`
+	To     string    `json:"to"`     // the agent's id, SESSION:WINDOW
+	ToName string    `json:"toName"` // its window name
+	Text   string    `json:"text"`
+	At     time.Time `json:"at"`
+	Agent  bool      `json:"agent"` // sent by another agent, not a person
 }
 
-type room struct {
-	st     store
-	target string
-	quiet  time.Duration
-	ready  *regexp.Regexp // nil: a still screen is enough
+// agent is one tmux window with a coding agent in it.
+type agent struct {
+	ID   string
+	Name string
+	Cmd  string
 
-	mu         sync.Mutex
 	screen     string
-	gone       bool
 	lastChange time.Time
 	idle       bool
 	queue      []message
-	recent     []message
-	nextID     int
-	viewers    map[string]int
-	version    int
+}
+
+type room struct {
+	st      store
+	session string // "" for every session
+	shells  bool   // also share windows that are a plain shell
+	quiet   time.Duration
+	ready   *regexp.Regexp // nil: a still screen is enough
+
+	mu      sync.Mutex
+	agents  map[string]*agent
+	order   []string
+	recent  []message
+	nextID  int
+	viewers map[string]int
+	version int
 }
 
 func tmux(args ...string) (string, error) {
 	out, err := exec.Command("tmux", args...).CombinedOutput()
 	return string(out), err
+}
+
+// A message typed into a plain shell would run as a command, which is a
+// far larger grant than prompting an agent. Shell windows are not shared.
+var shellCmds = map[string]bool{"bash": true, "sh": true, "zsh": true, "fish": true, "dash": true, "ksh": true, "tmux": true}
+
+type window struct{ id, name, cmd string }
+
+func (r *room) windows() []window {
+	out, err := tmux("list-windows", "-a", "-F", "#{session_name}:#{window_index}\t#{window_name}\t#{pane_current_command}")
+	if err != nil {
+		return nil
+	}
+	var ws []window
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.SplitN(line, "\t", 3)
+		if len(f) != 3 {
+			continue
+		}
+		if r.session != "" && !strings.HasPrefix(f[0], r.session+":") {
+			continue
+		}
+		if shellCmds[f[2]] && !r.shells {
+			continue
+		}
+		ws = append(ws, window{f[0], f[1], f[2]})
+	}
+	return ws
 }
 
 // clean drops every control character but newline and tab, so a message
@@ -154,25 +197,31 @@ func clean(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-func (r *room) deliver(m message) error {
+func deliver(m message) error {
 	text := fmt.Sprintf("[from %s] %s", m.From, m.Text)
 	if out, err := tmux("set-buffer", "-b", pasteBuffer, "--", text); err != nil {
 		return fmt.Errorf("set-buffer: %v: %s", err, out)
 	}
-	if out, err := tmux("paste-buffer", "-p", "-d", "-b", pasteBuffer, "-t", r.target); err != nil {
+	if out, err := tmux("paste-buffer", "-p", "-d", "-b", pasteBuffer, "-t", m.To); err != nil {
 		return fmt.Errorf("paste-buffer: %v: %s", err, out)
 	}
 	time.Sleep(200 * time.Millisecond)
-	if out, err := tmux("send-keys", "-t", r.target, "Enter"); err != nil {
+	if out, err := tmux("send-keys", "-t", m.To, "Enter"); err != nil {
 		return fmt.Errorf("send-keys: %v: %s", err, out)
 	}
 	return nil
 }
 
-// tick reads the window, decides whether the agent is quiet, and hands it
-// the next queued message when it is.
+// tick reads every agent window, decides which agents are quiet, and hands
+// each quiet one the next message waiting for it.
 func (r *room) tick() {
-	out, err := tmux("capture-pane", "-p", "-t", r.target)
+	ws := r.windows()
+	screens := make(map[string]string, len(ws))
+	for _, w := range ws {
+		if out, err := tmux("capture-pane", "-p", "-t", w.id); err == nil {
+			screens[w.id] = strings.TrimRight(out, "\n")
+		}
+	}
 	now := time.Now()
 
 	invites, _ := r.st.load()
@@ -186,82 +235,111 @@ func (r *room) tick() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	// A revoked person's queued messages leave with them.
-	kept := r.queue[:0]
-	for _, m := range r.queue {
-		if live[m.From] {
-			kept = append(kept, m)
+	// Windows come and go: a closed one takes its waiting messages with it.
+	seen := map[string]bool{}
+	var order []string
+	for _, w := range ws {
+		scr, ok := screens[w.id]
+		if !ok {
+			continue
+		}
+		seen[w.id] = true
+		order = append(order, w.id)
+		a := r.agents[w.id]
+		if a == nil {
+			a = &agent{ID: w.id, lastChange: now}
+			r.agents[w.id] = a
+			r.version++
+		}
+		if a.Name != w.name || a.Cmd != w.cmd {
+			a.Name, a.Cmd = w.name, w.cmd
+			r.version++
+		}
+		if scr != a.screen {
+			a.screen, a.lastChange = scr, now
+			r.version++
 		}
 	}
-	if len(kept) != len(r.queue) {
-		r.version++
+	for id := range r.agents {
+		if !seen[id] {
+			delete(r.agents, id)
+			r.version++
+		}
 	}
-	r.queue = kept
+	r.order = order
 
-	if err != nil {
-		if !r.gone {
-			r.gone, r.idle, r.version = true, false, r.version+1
-			r.screen = "The window " + r.target + " is not there."
+	for _, id := range order {
+		a := r.agents[id]
+		// A revoked person's waiting messages leave with them.
+		kept := a.queue[:0]
+		for _, m := range a.queue {
+			if m.Agent || live[m.From] {
+				kept = append(kept, m)
+			}
 		}
-		return
-	}
-	out = strings.TrimRight(out, "\n")
-	if r.gone || out != r.screen {
-		r.gone, r.screen, r.lastChange = false, out, now
+		if len(kept) != len(a.queue) {
+			r.version++
+		}
+		a.queue = kept
+
+		// A still screen is not always a waiting agent: a dialog stands
+		// still too, and Enter would answer it. --ready names what the
+		// agent's own prompt looks like.
+		idle := now.Sub(a.lastChange) >= r.quiet && (r.ready == nil || r.ready.MatchString(a.screen))
+		if idle != a.idle {
+			a.idle = idle
+			r.version++
+		}
+		if !idle || len(a.queue) == 0 {
+			continue
+		}
+		m := a.queue[0]
+		a.queue = a.queue[1:]
+		// The message text is never logged: only who, to whom and when.
+		if err := deliver(m); err != nil {
+			log.Printf("delivery failed for message %d from %s to %s: %v", m.ID, m.From, m.ToName, err)
+		} else {
+			log.Printf("delivered message %d from %s to %s", m.ID, m.From, m.ToName)
+			m.At = now
+			r.recent = append(r.recent, m)
+			if len(r.recent) > keepRecent {
+				r.recent = r.recent[len(r.recent)-keepRecent:]
+			}
+		}
+		// The agent now has a turn to run: wait for its next quiet stretch.
+		a.lastChange, a.idle = time.Now(), false
 		r.version++
 	}
-	// A still screen is not always a waiting agent: a dialog stands still
-	// too, and Enter would answer it. --ready names what the agent's own
-	// prompt looks like.
-	idle := now.Sub(r.lastChange) >= r.quiet && (r.ready == nil || r.ready.MatchString(out))
-	if idle != r.idle {
-		r.idle = idle
-		r.version++
-	}
-	if !idle || len(r.queue) == 0 {
-		return
-	}
-	m := r.queue[0]
-	r.queue = r.queue[1:]
-	// The message text is never logged: only who and when.
-	if err := r.deliver(m); err != nil {
-		log.Printf("delivery failed for message %d from %s: %v", m.ID, m.From, err)
-	} else {
-		log.Printf("delivered message %d from %s", m.ID, m.From)
-		m.At = now
-		r.recent = append(r.recent, m)
-		if len(r.recent) > keepRecent {
-			r.recent = r.recent[len(r.recent)-keepRecent:]
-		}
-	}
-	// The agent now has a turn to run: wait for the next quiet stretch.
-	r.lastChange, r.idle = time.Now(), false
-	r.version++
+}
+
+type agentView struct {
+	ID     string    `json:"id"`
+	Name   string    `json:"name"`
+	Cmd    string    `json:"cmd"`
+	State  string    `json:"state"`
+	Screen string    `json:"screen"`
+	Queue  []message `json:"queue"`
 }
 
 type snapshot struct {
-	Target  string    `json:"target"`
-	State   string    `json:"state"`
-	Screen  string    `json:"screen"`
-	Queue   []message `json:"queue"`
-	Recent  []message `json:"recent"`
-	Viewers []string  `json:"viewers"`
-	Name    string    `json:"name"`
-	Role    string    `json:"role"`
+	Agents  []agentView `json:"agents"`
+	Recent  []message   `json:"recent"`
+	Viewers []string    `json:"viewers"`
+	Name    string      `json:"name"`
+	Role    string      `json:"role"`
 }
 
 func (r *room) snap(in *invite) (snapshot, int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s := snapshot{Target: r.target, Screen: r.screen, Name: in.Name, Role: in.Role,
-		Queue: append([]message{}, r.queue...), Recent: append([]message{}, r.recent...)}
-	switch {
-	case r.gone:
-		s.State = "gone"
-	case r.idle:
-		s.State = "idle"
-	default:
-		s.State = "working"
+	s := snapshot{Name: in.Name, Role: in.Role, Agents: []agentView{}, Recent: append([]message{}, r.recent...)}
+	for _, id := range r.order {
+		a := r.agents[id]
+		v := agentView{ID: a.ID, Name: a.Name, Cmd: a.Cmd, State: "working", Screen: a.screen, Queue: append([]message{}, a.queue...)}
+		if a.idle {
+			v.State = "idle"
+		}
+		s.Agents = append(s.Agents, v)
 	}
 	for n, c := range r.viewers {
 		if c > 0 {
@@ -379,8 +457,11 @@ func (r *room) post(w http.ResponseWriter, req *http.Request, v any) *invite {
 	return in
 }
 
+// handleSay queues a message for one agent, or for every agent with "*".
+// The owner's own processes (the `huddle tell` an agent runs) may name the
+// agent the message comes from.
 func (r *room) handleSay(w http.ResponseWriter, req *http.Request) {
-	var body struct{ Text string }
+	var body struct{ To, Text, As, Skip string }
 	in := r.post(w, req, &body)
 	if in == nil {
 		return
@@ -394,22 +475,53 @@ func (r *room) handleSay(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, fmt.Sprintf("A message is 1 to %d characters.", maxText), http.StatusBadRequest)
 		return
 	}
+	from, fromAgent := in.Name, false
+	if body.As != "" {
+		if in.Role != roleOwner || !nameOK.MatchString(body.As) {
+			http.Error(w, "Only the machine itself sends as an agent.", http.StatusForbidden)
+			return
+		}
+		from, fromAgent = "agent "+body.As, true
+	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	n := 0
-	for _, m := range r.queue {
-		if m.From == in.Name {
-			n++
+	var to []*agent
+	for _, id := range r.order {
+		a := r.agents[id]
+		if id == body.Skip {
+			continue
+		}
+		if body.To == "*" || body.To == id || strings.EqualFold(body.To, a.Name) {
+			to = append(to, a)
 		}
 	}
-	if n >= maxPerUser {
-		http.Error(w, "You already have 10 messages waiting.", http.StatusTooManyRequests)
+	if len(to) == 0 {
+		var names []string
+		for _, id := range r.order {
+			names = append(names, r.agents[id].Name)
+		}
+		http.Error(w, fmt.Sprintf("No agent is called %q. Here: %s.", body.To, strings.Join(names, ", ")), http.StatusNotFound)
 		return
 	}
-	r.nextID++
-	r.queue = append(r.queue, message{ID: r.nextID, From: in.Name, Text: text, At: time.Now()})
+	for _, a := range to {
+		n := 0
+		for _, m := range a.queue {
+			if m.From == from {
+				n++
+			}
+		}
+		if n >= maxPerUser {
+			http.Error(w, fmt.Sprintf("%s already has %d of your messages waiting.", a.Name, maxPerUser), http.StatusTooManyRequests)
+			return
+		}
+	}
+	for _, a := range to {
+		r.nextID++
+		a.queue = append(a.queue, message{ID: r.nextID, From: from, To: a.ID, ToName: a.Name, Text: text, At: time.Now(), Agent: fromAgent})
+		log.Printf("queued message %d from %s to %s", r.nextID, from, a.Name)
+	}
 	r.version++
-	log.Printf("queued message %d from %s", r.nextID, in.Name)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -421,17 +533,20 @@ func (r *room) handleCancel(w http.ResponseWriter, req *http.Request) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for i, m := range r.queue {
-		if m.ID != body.ID {
-			continue
-		}
-		if in.Role != roleOwner && m.From != in.Name {
-			http.Error(w, "Only the owner or the sender can remove this.", http.StatusForbidden)
+	for _, a := range r.agents {
+		for i, m := range a.queue {
+			if m.ID != body.ID {
+				continue
+			}
+			if in.Role != roleOwner && (m.Agent || m.From != in.Name) {
+				http.Error(w, "Only the owner or the sender can remove this.", http.StatusForbidden)
+				return
+			}
+			a.queue = append(a.queue[:i], a.queue[i+1:]...)
+			r.version++
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		r.queue = append(r.queue[:i], r.queue[i+1:]...)
-		r.version++
-		break
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -474,24 +589,22 @@ func addInvite(st store, name, role string) (invite, error) {
 
 func cmdServe(st store, args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
-	target := fs.String("target", "", "tmux window to share, as SESSION:WINDOW (default: the first window)")
+	session := fs.String("session", "", "share only this tmux session's windows (default: every session)")
+	shells := fs.Bool("shells", false, "also share windows running a plain shell; a message there runs as a command")
 	addr := fs.String("addr", "127.0.0.1:7400", "address to listen on")
-	quiet := fs.Duration("quiet", 3*time.Second, "how long the screen must stand still before the next message goes in")
-	ready := fs.String("ready", "", "regular expression the screen must match before a message goes in, for example the agent's prompt footer")
+	quiet := fs.Duration("quiet", 3*time.Second, "how long an agent's screen must stand still before its next message goes in")
+	ready := fs.String("ready", "", "regular expression a screen must match before a message goes in, for example the agent's prompt footer")
 	owner := fs.String("owner", os.Getenv("USER"), "your name in the huddle")
 	fs.Parse(args)
 
-	if *target == "" {
-		out, err := tmux("list-windows", "-a", "-F", "#{session_name}:#{window_index}")
-		if err != nil || strings.TrimSpace(out) == "" {
-			return errors.New("no tmux window found; pass --target SESSION:WINDOW")
+	var readyRE *regexp.Regexp
+	if *ready != "" {
+		re, err := regexp.Compile(*ready)
+		if err != nil {
+			return fmt.Errorf("--ready: %v", err)
 		}
-		*target = strings.Fields(out)[0]
+		readyRE = re
 	}
-	if _, err := tmux("capture-pane", "-p", "-t", *target); err != nil {
-		return fmt.Errorf("tmux has no window %q", *target)
-	}
-
 	if err := os.MkdirAll(st.dir, 0o700); err != nil {
 		return err
 	}
@@ -516,15 +629,9 @@ func cmdServe(st store, args []string) error {
 		me = &in
 	}
 
-	var readyRE *regexp.Regexp
-	if *ready != "" {
-		re, err := regexp.Compile(*ready)
-		if err != nil {
-			return fmt.Errorf("--ready: %v", err)
-		}
-		readyRE = re
-	}
-	r := &room{st: st, target: *target, quiet: *quiet, ready: readyRE, viewers: map[string]int{}, lastChange: time.Now()}
+	r := &room{st: st, session: *session, shells: *shells, quiet: *quiet, ready: readyRE,
+		agents: map[string]*agent{}, viewers: map[string]int{}}
+	ws := r.windows()
 	go func() {
 		for {
 			r.tick()
@@ -539,9 +646,59 @@ func cmdServe(st store, args []string) error {
 	mux.HandleFunc("/say", r.handleSay)
 	mux.HandleFunc("/cancel", r.handleCancel)
 
-	fmt.Printf("Sharing tmux window %s\nYour link (owner, %s): %s\nInvite someone: huddle invite NAME [--role watch]\n",
-		*target, me.Name, link(st, *me))
+	if len(ws) == 0 {
+		fmt.Println("No agent window yet: start an agent in a tmux window and it appears.")
+	}
+	for _, w := range ws {
+		fmt.Printf("Sharing %-12s %s (%s)\n", w.name, w.id, w.cmd)
+	}
+	fmt.Printf("Your link (owner, %s): %s\nInvite someone: huddle invite NAME [--role watch]\n", me.Name, link(st, *me))
 	return http.ListenAndServe(*addr, mux)
+}
+
+// cmdTell is how an agent talks to another agent: `huddle tell research
+// "what did you find?"` from inside a tmux window. The message joins the
+// same visible queue as a person's, signed with the sending window's name.
+func cmdTell(st store, args []string) error {
+	if len(args) < 2 {
+		return errors.New("usage: huddle tell AGENT|all MESSAGE")
+	}
+	v, _ := st.load()
+	var owner *invite
+	for i := range v {
+		if v[i].Role == roleOwner {
+			owner = &v[i]
+		}
+	}
+	if owner == nil {
+		return errors.New("no huddle is set up here; run huddle serve first")
+	}
+	body := map[string]string{"to": args[0], "text": strings.Join(args[1:], " ")}
+	if body["to"] == "all" {
+		body["to"] = "*"
+	}
+	if pane := os.Getenv("TMUX_PANE"); pane != "" {
+		if out, err := tmux("display-message", "-p", "-t", pane, "#{session_name}:#{window_index}\t#{window_name}"); err == nil {
+			if f := strings.SplitN(strings.TrimSpace(out), "\t", 2); len(f) == 2 {
+				body["skip"], body["as"] = f[0], f[1]
+			}
+		}
+	}
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest(http.MethodPost, baseURL(st)+"/say", strings.NewReader(string(b)))
+	req.Header.Set("X-Huddle", "1")
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: owner.Token})
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return errors.New("the huddle is not running; start it with huddle serve")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		msg, _ := io.ReadAll(resp.Body)
+		return errors.New(strings.TrimSpace(string(msg)))
+	}
+	fmt.Println("Queued. It goes in when the agent is ready; the answer comes in its own window.")
+	return nil
 }
 
 func cmdInvite(st store, args []string) error {
@@ -605,7 +762,7 @@ func main() {
 	log.SetFlags(log.Ltime)
 	st := store{dir: stateDir()}
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: huddle serve | invite NAME | revoke NAME | list | link NAME")
+		fmt.Fprintln(os.Stderr, "usage: huddle serve | invite NAME | revoke NAME | list | link NAME | tell AGENT MESSAGE")
 		os.Exit(2)
 	}
 	var err error
@@ -616,6 +773,8 @@ func main() {
 		err = cmdInvite(st, args)
 	case "revoke":
 		err = cmdRevoke(st, args)
+	case "tell":
+		err = cmdTell(st, args)
 	case "list":
 		err = cmdList(st)
 	case "link":
