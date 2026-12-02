@@ -26,6 +26,7 @@ const (
 	stDone    = "done"    // the agent reported
 	stNeeds   = "needs"   // the agent asked a person something
 	stGone    = "gone"    // the agent's window closed first
+	stHeld    = "held"    // waiting for the owner to approve
 
 	maxTitle = 200
 	maxTasks = 200
@@ -100,14 +101,14 @@ func (r *room) modelOf(a *agent) string {
 }
 
 // route picks who answers. Called with the lock held.
-func (r *room) route(text, skip string) ([]*agent, string) {
+func (r *room) route(text, skip string, ok func(*agent) bool) ([]*agent, string) {
 	byName := map[string]*agent{}
 	var all []*agent
 	for _, id := range r.order {
-		if id == skip {
+		a := r.agents[id]
+		if id == skip || !ok(a) {
 			continue
 		}
-		a := r.agents[id]
 		byName[strings.ToLower(a.Name)] = a
 		all = append(all, a)
 	}
@@ -166,7 +167,7 @@ func (r *room) agentGone(agentID string) {
 	for _, t := range r.tasks {
 		for i := range t.Assignees {
 			as := &t.Assignees[i]
-			if as.Agent == agentID && (as.State == stQueued || as.State == stWorking) {
+			if as.Agent == agentID && (as.State == stQueued || as.State == stWorking || as.State == stHeld) {
 				as.State = stGone
 				r.dirty = true
 			}
@@ -182,7 +183,7 @@ func (r *room) loadTasks() {
 		}
 		// The queues did not survive the restart.
 		for i := range t.Assignees {
-			if t.Assignees[i].State == stQueued {
+			if t.Assignees[i].State == stQueued || t.Assignees[i].State == stHeld {
 				t.Assignees[i].State = stGone
 			}
 		}
@@ -234,7 +235,7 @@ func (r *room) handleTask(w http.ResponseWriter, req *http.Request) {
 	switch body.Mode {
 	case "compare":
 		for _, id := range r.order {
-			if id != body.Skip {
+			if id != body.Skip && in.may(r.agents[id]) {
 				to = append(to, r.agents[id])
 			}
 		}
@@ -243,7 +244,7 @@ func (r *room) handleTask(w http.ResponseWriter, req *http.Request) {
 		for _, id := range r.order {
 			a := r.agents[id]
 			for _, n := range body.To {
-				if id != body.Skip && (n == id || strings.EqualFold(n, a.Name)) {
+				if id != body.Skip && in.may(a) && (n == id || strings.EqualFold(n, a.Name)) {
 					to = append(to, a)
 					break
 				}
@@ -252,10 +253,10 @@ func (r *room) handleTask(w http.ResponseWriter, req *http.Request) {
 		why = "chosen by " + by
 	default:
 		body.Mode = "auto"
-		to, why = r.route(title+"\n"+text, body.Skip)
+		to, why = r.route(title+"\n"+text, body.Skip, in.may)
 	}
 	if len(to) == 0 {
-		http.Error(w, "No agent is here to take it.", http.StatusConflict)
+		http.Error(w, "No agent you can reach is here to take it.", http.StatusConflict)
 		return
 	}
 
@@ -267,7 +268,7 @@ func (r *room) handleTask(w http.ResponseWriter, req *http.Request) {
 		exe = "huddle"
 	}
 	for _, a := range to {
-		t.Assignees = append(t.Assignees, assignee{Agent: a.ID, Name: a.Name, Model: r.modelOf(a), State: stQueued})
+		t.Assignees = append(t.Assignees, assignee{Agent: a.ID, Name: a.Name, Model: r.modelOf(a), State: map[bool]string{false: stQueued, true: stHeld}[in.held()]})
 		msg := title
 		if text != "" {
 			msg += "\n" + text
@@ -275,7 +276,7 @@ func (r *room) handleTask(w http.ResponseWriter, req *http.Request) {
 		msg += fmt.Sprintf("\nWhen you finish, report back by running: %s report %d \"what you did or found\"  (if you need a person to decide something first: %s report %d --needs \"your question\")", exe, t.ID, exe, t.ID)
 		r.nextID++
 		a.queue = append(a.queue, message{ID: r.nextID, From: by, To: a.ID, ToName: a.Name, Text: msg,
-			At: time.Now(), Agent: byAgent, TaskID: t.ID})
+			At: time.Now(), Agent: byAgent, TaskID: t.ID, Held: in.held()})
 	}
 	r.tasks = append(r.tasks, t)
 	if len(r.tasks) > maxTasks {
@@ -286,6 +287,37 @@ func (r *room) handleTask(w http.ResponseWriter, req *http.Request) {
 	log.Printf("task %d from %s routed to %d agent(s): %s", t.ID, by, len(to), why)
 	w.Header().Set("Content-Type", "text/plain")
 	fmt.Fprintf(w, "%d", t.ID)
+}
+
+// handleApprove is the owner's yes to one held message, or to every held
+// message of one task. The owner's no is the ordinary remove.
+func (r *room) handleApprove(w http.ResponseWriter, req *http.Request) {
+	var body struct{ ID, Task int }
+	in := r.post(w, req, &body)
+	if in == nil {
+		return
+	}
+	if in.Role != roleOwner {
+		http.Error(w, "Only the owner approves.", http.StatusForbidden)
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, a := range r.agents {
+		for i := range a.queue {
+			m := &a.queue[i]
+			if !m.Held || !(m.ID == body.ID || (body.Task != 0 && m.TaskID == body.Task)) {
+				continue
+			}
+			m.Held = false
+			if m.TaskID != 0 {
+				r.setState(m.TaskID, a.ID, stQueued)
+			}
+			log.Printf("owner approved message %d from %s to %s", m.ID, m.From, m.ToName)
+			r.version++
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleReport is an agent reaching back: its answer lands on the task.

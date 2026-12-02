@@ -241,6 +241,13 @@
   .agentrow { display: flex; align-items: center; gap: 8px; font-size: 14px; }
   .agentrow .model { color: var(--hk-text-3); font-size: 13px; }
   .agentrow .st { margin-left: auto; font-size: 13px; color: var(--hk-text-3); }
+  .dot.held { background: transparent; box-shadow: inset 0 0 0 1.5px var(--hk-warn-dot); }
+  .btn-secondary { height: 30px; padding: 0 12px; border-radius: 7px; font-size: 13px; background: var(--hk-surface);
+                   color: var(--hk-text); box-shadow: inset 0 0 0 1px var(--hk-border); }
+  .btn-secondary:hover { background: var(--hk-surface-2); }
+  .approve .acts { display: flex; align-items: center; gap: 14px; margin-top: 10px; }
+  .approve .acts .btn-ghost { margin: 0; }
+  .note { font-size: 13px; color: var(--hk-text-3); margin: 0; }
   [hidden] { display: none !important; }
 
   .field-error { margin: 8px 0 0; font-size: 13px; color: var(--hk-err); }
@@ -273,6 +280,10 @@
     <div class="lede"><span>Ask once. A task goes to the agent its rule names, or to several side by side, and each reports back here.</span></div>
     <div class="bcols">
       <div class="bmain">
+        <section id="sec-approve" hidden>
+          <div class="section-head"><h2>Waiting for your approval</h2><span class="caption">nothing here reaches an agent until you say so</span></div>
+          <ul id="approvals"></ul>
+        </section>
         <section id="newtask">
           <div class="section-head"><h2>New task</h2></div>
           <div class="fields">
@@ -284,6 +295,7 @@
               <div><label for="twho">Who answers</label><select id="twho"></select></div>
               <button class="btn" id="tadd">Add task</button>
             </div>
+            <p class="note" id="tnote" hidden></p>
             <p class="field-error" id="terr" role="alert"></p>
           </div>
         </section>
@@ -345,6 +357,7 @@
           <span class="caption"><kbd>Ctrl</kbd> <kbd>Enter</kbd> sends</span>
           <button class="btn" id="send">Send</button>
         </div>
+        <p class="note" id="mnote" hidden style="margin-top:10px"></p>
         <p class="field-error" id="err" role="alert"></p>
       </section>
 
@@ -386,6 +399,7 @@ function item(m, canRemove, showTo) {
   meta.append(el('span', 'from', m.from));
   if (showTo) meta.append(el('span', 'to', '→ ' + m.toName));
   meta.append(el('span', '', new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })));
+  if (m.held) meta.append(el('span', 'badge warn', 'needs approval'));
   if (canRemove) {
     const b = el('button', 'btn btn-ghost', 'Remove');
     b.setAttribute('aria-label', 'Remove the message from ' + m.from);
@@ -472,7 +486,7 @@ const openTasks = new Set();
 // A link ending in #task-12 opens that task.
 { const m = /^#task-(\d+)$/.exec(location.hash); if (m) openTasks.add(Number(m[1])); }
 let boardKey = '', whoKey = '';
-const partWord = { queued: 'waiting its turn', working: 'working', done: 'reported', needs: 'asked a question', gone: 'window closed' };
+const partWord = { held: 'waiting for approval', queued: 'waiting its turn', working: 'working', done: 'reported', needs: 'asked a question', gone: 'window closed' };
 
 function statusOf(t) {
   if (t.assignees.some(a => a.state === 'needs')) return 'needs';
@@ -507,7 +521,7 @@ function taskRow(t, s) {
       const who = el('p', 'who'); who.append(el('b', '', a.name), el('span', '', a.model));
       box.append(who);
       if (a.report) box.append(el('p', a.report.needs ? 'asks' : '', a.report.text));
-      else box.append(el('p', 'pending', a.state === 'gone' ? 'Its window closed before it reported.' : a.state === 'queued' ? 'Waiting for its turn.' : 'Working…'));
+      else box.append(el('p', 'pending', a.state === 'gone' ? 'Its window closed before it reported.' : a.state === 'held' ? 'Waiting for the owner to approve.' : a.state === 'queued' ? 'Waiting for its turn.' : 'Working…'));
       ans.append(box);
     }
     d.append(ans);
@@ -525,13 +539,50 @@ function taskRow(t, s) {
 function renderBoard(s) {
   const agents = s.agents || [], tasks = s.tasks || [], routes = s.routes || [];
   const slim = agents.map(a => [a.id, a.name, a.model, a.state, a.queue.length]);
-  const key = JSON.stringify([slim, tasks, routes, s.viewers, s.role]);
+  const held = [];
+  for (const a of agents) for (const m of a.queue) if (m.held) held.push(m);
+  const key = JSON.stringify([slim, tasks, routes, s.viewers, s.role, held, s.approve]);
   if (key === boardKey) return;
   boardKey = key;
 
   $('bcrumbs').textContent = 'Shared machine · ' + agents.length + (agents.length === 1 ? ' agent' : ' agents');
   $('bhere').textContent = (s.viewers || []).length ? 'here: ' + s.viewers.join(', ') : '';
   $('newtask').hidden = s.role === 'watch';
+  const note = s.approve ? 'The owner approves what you send before it reaches an agent.' : '';
+  for (const id of ['tnote', 'mnote']) { $(id).textContent = note; $(id).hidden = !note; }
+
+  // The owner's inbox: one row per held message, or per held task.
+  const rows = [], seenTask = new Set();
+  for (const m of held) {
+    if (m.taskId) {
+      if (seenTask.has(m.taskId)) continue;
+      seenTask.add(m.taskId);
+      const t = tasks.find(x => x.id === m.taskId);
+      rows.push({ from: m.from, at: m.at, what: 'task #' + m.taskId + ' → ' + (t ? t.assignees.map(a => a.name).join(', ') : m.toName),
+        text: t ? t.title + (t.body ? '\n' + t.body : '') : m.text, yes: { task: m.taskId }, no: ['/task/delete', { id: m.taskId }] });
+    } else {
+      rows.push({ from: m.from, at: m.at, what: 'message → ' + m.toName, text: m.text, yes: { id: m.id }, no: ['/cancel', { id: m.id }] });
+    }
+  }
+  const mine = s.role === 'owner';
+  $('sec-approve').hidden = !mine || !rows.length;
+  $('tab-board').textContent = mine && rows.length ? 'Board (' + rows.length + ' to approve)' : 'Board';
+  $('approvals').replaceChildren(...(mine ? rows : []).map(r => {
+    const li = el('li', 'approve');
+    const meta = el('div', 'meta');
+    meta.append(el('span', 'from', r.from), el('span', 'to', r.what),
+      el('span', '', new Date(r.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })));
+    const acts = el('div', 'acts');
+    const yes = el('button', 'btn btn-secondary', 'Approve');
+    yes.setAttribute('aria-label', 'Approve the ' + r.what.split(' ')[0] + ' from ' + r.from);
+    yes.onclick = () => post('/approve', r.yes).catch(e => $('terr').textContent = e.message);
+    const no = el('button', 'btn btn-ghost', 'Decline');
+    no.setAttribute('aria-label', 'Decline the ' + r.what.split(' ')[0] + ' from ' + r.from);
+    no.onclick = () => post(r.no[0], r.no[1]).catch(e => $('terr').textContent = e.message);
+    acts.append(yes, no);
+    li.append(meta, el('div', 'text', r.text), acts);
+    return li;
+  }));
 
   const wk = JSON.stringify(agents.map(a => [a.id, a.name, a.model]));
   if (wk !== whoKey) {

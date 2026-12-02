@@ -30,7 +30,7 @@ The page follows `docs/DESIGN-LANGUAGE.md` so it can be judged as a repose scree
 Two findings your proposal does not have yet:
 
 - **A still screen is not an idle agent.** Claude Code's "trust this folder?" dialog stands still, and the Enter after a pasted message would answer it. I guard with a pattern on the screen; guestd's `idle` / `needs_input` state is the right source.
-- **A prompt grant is close to a machine grant.** Agents run with full permissions, so whoever may prompt one can have it read secrets or push as the owner. Section 4 says the second person "does not read or write secrets"; that holds only directly. An owner-approval step, or a restricted agent for guests, seems necessary before this is safe for anyone the owner does not fully trust.
+- **A prompt grant is close to a machine grant.** Agents run with full permissions, so whoever may prompt one can have it read secrets or push as the owner. Section 4 says the second person "does not read or write secrets"; that holds only directly. The prototype now has both an owner-approval step (a guest's messages wait for the owner's yes) and per-invite agent limits (a guest sees and reaches only the agents named). Something like them seems necessary before this is safe for anyone the owner does not fully trust.
 
 ## What it has not shown
 

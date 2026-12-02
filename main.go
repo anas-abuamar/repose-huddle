@@ -58,7 +58,27 @@ type invite struct {
 	Role    string    `json:"role"`
 	Token   string    `json:"token"`
 	Created time.Time `json:"created"`
+	// Approve: what this person sends waits for the owner's yes.
+	Approve bool `json:"approve,omitempty"`
+	// Agents: the only agents this person sees and reaches; empty is all.
+	Agents []string `json:"agents,omitempty"`
 }
+
+// may says whether this person sees and reaches an agent.
+func (in *invite) may(a *agent) bool {
+	if len(in.Agents) == 0 || in.Role == roleOwner {
+		return true
+	}
+	for _, n := range in.Agents {
+		if strings.EqualFold(n, a.Name) {
+			return true
+		}
+	}
+	return false
+}
+
+// held says whether what this person sends waits for approval.
+func (in *invite) held() bool { return in.Approve && in.Role != roleOwner }
 
 type store struct{ dir string }
 
@@ -122,6 +142,7 @@ type message struct {
 	At     time.Time `json:"at"`
 	Agent  bool      `json:"agent"` // sent by another agent, not a person
 	TaskID int       `json:"taskId,omitempty"`
+	Held   bool      `json:"held,omitempty"` // waiting for the owner to approve
 }
 
 // agent is one tmux window with a coding agent in it.
@@ -321,8 +342,20 @@ func (r *room) tick() {
 		if !idle || len(a.queue) == 0 {
 			continue
 		}
-		m := a.queue[0]
-		a.queue = a.queue[1:]
+		// The first message that is not waiting for approval; held ones do
+		// not block the rest.
+		next := -1
+		for i := range a.queue {
+			if !a.queue[i].Held {
+				next = i
+				break
+			}
+		}
+		if next < 0 {
+			continue
+		}
+		m := a.queue[next]
+		a.queue = append(a.queue[:next:next], a.queue[next+1:]...)
 		// The message text is never logged: only who, to whom and when.
 		if err := deliver(m); err != nil {
 			log.Printf("delivery failed for message %d from %s to %s: %v", m.ID, m.From, m.ToName, err)
@@ -361,15 +394,48 @@ type snapshot struct {
 	Viewers []string    `json:"viewers"`
 	Name    string      `json:"name"`
 	Role    string      `json:"role"`
+	Approve bool        `json:"approve"` // this person's messages wait for the owner
+	Limited bool        `json:"limited"` // this person sees only some agents
 }
 
 func (r *room) snap(in *invite) (snapshot, int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	s := snapshot{Name: in.Name, Role: in.Role, Agents: []agentView{}, Recent: append([]message{}, r.recent...),
-		Tasks: r.copyTasks(), Routes: append([]rule{}, r.routes...)}
+	s := snapshot{Name: in.Name, Role: in.Role, Agents: []agentView{}, Recent: []message{},
+		Tasks: []task{}, Routes: append([]rule{}, r.routes...), Approve: in.held(),
+		Limited: len(in.Agents) > 0 && in.Role != roleOwner}
+	// A person limited to some agents sees nothing of the others: not
+	// their screens, their queues, their tasks or their messages.
+	seen := map[string]bool{}
+	for _, id := range r.order {
+		if in.may(r.agents[id]) {
+			seen[id] = true
+		}
+	}
+	for _, m := range r.recent {
+		if !s.Limited || seen[m.To] || (!m.Agent && m.From == in.Name) {
+			s.Recent = append(s.Recent, m)
+		}
+	}
+	for _, t := range r.copyTasks() {
+		if s.Limited {
+			kept := t.Assignees[:0]
+			for _, as := range t.Assignees {
+				if seen[as.Agent] {
+					kept = append(kept, as)
+				}
+			}
+			if t.Assignees = kept; len(kept) == 0 {
+				continue
+			}
+		}
+		s.Tasks = append(s.Tasks, t)
+	}
 	for _, id := range r.order {
 		a := r.agents[id]
+		if !seen[id] {
+			continue
+		}
 		v := agentView{ID: a.ID, Name: a.Name, Cmd: a.Cmd, Model: r.modelOf(a), State: "working", Screen: a.screen, Queue: append([]message{}, a.queue...)}
 		if a.idle {
 			v.State = "idle"
@@ -524,7 +590,7 @@ func (r *room) handleSay(w http.ResponseWriter, req *http.Request) {
 	var to []*agent
 	for _, id := range r.order {
 		a := r.agents[id]
-		if id == body.Skip {
+		if id == body.Skip || !in.may(a) {
 			continue
 		}
 		if body.To == "*" || body.To == id || strings.EqualFold(body.To, a.Name) {
@@ -534,7 +600,9 @@ func (r *room) handleSay(w http.ResponseWriter, req *http.Request) {
 	if len(to) == 0 {
 		var names []string
 		for _, id := range r.order {
-			names = append(names, r.agents[id].Name)
+			if in.may(r.agents[id]) {
+				names = append(names, r.agents[id].Name)
+			}
 		}
 		http.Error(w, fmt.Sprintf("No agent is called %q. Here: %s.", body.To, strings.Join(names, ", ")), http.StatusNotFound)
 		return
@@ -553,7 +621,7 @@ func (r *room) handleSay(w http.ResponseWriter, req *http.Request) {
 	}
 	for _, a := range to {
 		r.nextID++
-		a.queue = append(a.queue, message{ID: r.nextID, From: from, To: a.ID, ToName: a.Name, Text: text, At: time.Now(), Agent: fromAgent})
+		a.queue = append(a.queue, message{ID: r.nextID, From: from, To: a.ID, ToName: a.Name, Text: text, At: time.Now(), Agent: fromAgent, Held: in.held()})
 		log.Printf("queued message %d from %s to %s", r.nextID, from, a.Name)
 	}
 	r.version++
@@ -681,6 +749,7 @@ func cmdServe(st store, args []string) error {
 	mux.Handle("/fonts/", http.FileServerFS(fonts))
 	mux.HandleFunc("/say", r.handleSay)
 	mux.HandleFunc("/cancel", r.handleCancel)
+	mux.HandleFunc("/approve", r.handleApprove)
 	mux.HandleFunc("/task", r.handleTask)
 	mux.HandleFunc("/report", r.handleReport)
 	mux.HandleFunc("/task/delete", r.handleTaskDelete)
@@ -742,10 +811,12 @@ func cmdTell(st store, args []string) error {
 
 func cmdInvite(st store, args []string) error {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		return errors.New("usage: huddle invite NAME [--role prompt|watch]")
+		return errors.New("usage: huddle invite NAME [--role prompt|watch] [--approve] [--agents A,B]")
 	}
 	fs := flag.NewFlagSet("invite", flag.ExitOnError)
 	role := fs.String("role", rolePrompt, "prompt (watch and send messages) or watch")
+	approve := fs.Bool("approve", false, "hold what they send until you approve it")
+	agents := fs.String("agents", "", "the only agents they see and reach, comma-separated (default: all)")
 	fs.Parse(args[1:])
 	if *role != rolePrompt && *role != roleWatch {
 		return errors.New("a role is prompt or watch")
@@ -754,8 +825,25 @@ func cmdInvite(st store, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s may %s. Send them this link; anyone who has it comes in as %s:\n%s\n",
-		in.Name, map[string]string{rolePrompt: "watch and send messages", roleWatch: "watch"}[in.Role], in.Name, link(st, in))
+	in.Approve = *approve && *role == rolePrompt
+	for _, n := range strings.Split(*agents, ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			in.Agents = append(in.Agents, n)
+		}
+	}
+	if in.Approve || len(in.Agents) > 0 {
+		v, _ := st.load()
+		for i := range v {
+			if v[i].Token == in.Token {
+				v[i] = in
+			}
+		}
+		if err := st.save(v); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("%s may %s.\n", in.Name, describe(in))
+	fmt.Printf("Send them this link; anyone who has it comes in as %s:\n%s\n", in.Name, link(st, in))
 	return nil
 }
 
@@ -782,6 +870,24 @@ func cmdRevoke(st store, args []string) error {
 	return fmt.Errorf("nobody named %s has an invite", args[0])
 }
 
+// describe says in words what an invite allows.
+func describe(in invite) string {
+	if in.Role == roleOwner {
+		return "do everything"
+	}
+	what := "watch"
+	if in.Role == rolePrompt {
+		what = "watch and send"
+		if in.Approve {
+			what = "watch, and send once you approve each message"
+		}
+	}
+	if len(in.Agents) > 0 {
+		return what + ", only " + strings.Join(in.Agents, " and ")
+	}
+	return what + ", every agent"
+}
+
 func cmdList(st store) error {
 	v, err := st.load()
 	if err != nil {
@@ -792,7 +898,7 @@ func cmdList(st store) error {
 		return nil
 	}
 	for _, in := range v {
-		fmt.Printf("%-20s %-7s since %s\n", in.Name, in.Role, in.Created.Local().Format("2006-01-02 15:04"))
+		fmt.Printf("%-16s %-7s since %s  %s\n", in.Name, in.Role, in.Created.Local().Format("2006-01-02 15:04"), describe(in))
 	}
 	return nil
 }

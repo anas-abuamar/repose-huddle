@@ -63,6 +63,31 @@ huddle task --to dev "Fix the failing cookie test"
 `demo/standin.py NAME` is a stand-in agent that pretends to work and
 reports a canned answer, for trying the board with no agent logged in.
 
+## Guests: approval and limits
+
+Whoever may prompt an agent can have it do anything the agent can do:
+read files and secrets, run commands, push as the owner. So an invite can
+be narrowed in two ways.
+
+- **Approval.** `huddle invite Ana --approve`: what Ana sends, messages
+  and tasks alike, waits in "Waiting for your approval" on the owner's
+  board. Nothing reaches an agent until the owner approves it; a decline
+  removes it. Held messages do not block the rest of an agent's queue.
+- **Agent limits.** `huddle invite Guest --agents review`: Guest sees and
+  reaches only the `review` agent. The others' screens, queues, tasks and
+  messages are not sent to Guest's browser at all.
+
+```
+huddle invite Guest --approve --agents review
+huddle list        # says in words what each invite allows
+```
+
+Pair the two with an agent started for guests with its own permission
+prompts on and no secrets in its folder. Approval controls what is asked;
+it cannot see what an approved request will make the agent do.
+
+![The owner's board with four held requests, each with Approve and Decline](docs/screenshot-approval.png)
+
 ## Messages and screens
 
 - **Every agent, one page.** Each tmux window that runs an agent is a row
